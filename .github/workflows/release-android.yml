@@ -15,8 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-      - run: npm ci
+      - run: npm install
       - run: node --test src/lib/parsers/__tests__/notificationParser.test.js
       - run: npm run build
 
@@ -39,6 +38,7 @@ jobs:
         run: flutter analyze
       - working-directory: kharch_mobile
         run: flutter test
+      - run: chmod +x kharch_mobile/android/gradlew
       - working-directory: kharch_mobile
         run: flutter build apk --release --split-per-abi
       - name: Generate SHA-256 Checksums
