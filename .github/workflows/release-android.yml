@@ -39,7 +39,7 @@ jobs:
       - working-directory: kharch_mobile
         run: flutter test
       - working-directory: kharch_mobile
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --android-skip-build-dependency-validation
       - name: Generate SHA-256 Checksums
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: kharch_mobile/build/app/outputs/flutter-apk
