@@ -7,6 +7,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -30,6 +33,19 @@ class MainActivity : FlutterActivity() {
                     try {
                         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
+
+                "openAppInfoSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
                         startActivity(intent)
                         result.success(true)
                     } catch (e: Exception) {
@@ -81,6 +97,46 @@ class MainActivity : FlutterActivity() {
                         apply()
                     }
                     result.success(true)
+                }
+
+                "flushPendingNotifications" -> {
+                    NotificationSyncWorker.enqueueFlush(applicationContext)
+                    result.success(true)
+                }
+
+                "scanQrCode" -> {
+                    val options = GmsBarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                        .enableAutoZoom()
+                        .build()
+                    val scanner = GmsBarcodeScanning.getClient(this, options)
+                    scanner.startScan()
+                        .addOnSuccessListener { barcode ->
+                            result.success(barcode.rawValue)
+                        }
+                        .addOnCanceledListener {
+                            result.success(null)
+                        }
+                        .addOnFailureListener { e ->
+                            result.error("SCAN_ERROR", e.message, null)
+                        }
+                }
+
+                "getPipelineDebugStatus" -> {
+                    val prefs = getSharedPreferences(KharchNotificationListenerService.PREFS_NAME, Context.MODE_PRIVATE)
+                    val token = prefs.getString(KharchNotificationListenerService.KEY_AUTH_TOKEN, null)
+                    val status = hashMapOf<String, Any?>(
+                        "service_connected" to prefs.getBoolean(KharchNotificationListenerService.KEY_SERVICE_CONNECTED, false),
+                        "service_connected_at" to prefs.getLong(KharchNotificationListenerService.KEY_SERVICE_CONNECTED_AT, 0L),
+                        "last_notification_seen_at" to prefs.getLong(KharchNotificationListenerService.KEY_LAST_NOTIFICATION_SEEN_AT, 0L),
+                        "last_captured_package" to prefs.getString(KharchNotificationListenerService.KEY_LAST_CAPTURED_PACKAGE, null),
+                        "last_sync_status" to prefs.getString(KharchNotificationListenerService.KEY_LAST_SYNC_STATUS, "IDLE"),
+                        "last_sync_timestamp" to prefs.getLong(KharchNotificationListenerService.KEY_LAST_SYNC_TIMESTAMP, 0L),
+                        "pending_queue_count" to NotificationSyncWorker.getPendingCount(applicationContext),
+                        "has_auth_token" to !token.isNullOrBlank(),
+                        "backend_url" to prefs.getString(KharchNotificationListenerService.KEY_BACKEND_URL, "https://kharch2026.vercel.app")
+                    )
+                    result.success(status)
                 }
 
                 else -> result.notImplemented()

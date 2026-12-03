@@ -7,12 +7,15 @@
 -keep class io.flutter.plugins.** { *; }
 -dontwarn io.flutter.embedding.**
 
-# Google Sign In
+# Google Sign In & Play Services Code Scanner
 -keep class com.google.android.gms.auth.api.signin.** { *; }
 -keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class com.google.mlkit.vision.codescanner.** { *; }
 
-# Mobile Scanner & Camera
--keep class com.google.mlkit.** { *; }
--keep class androidx.camera.** { *; }
--dontwarn com.google.mlkit.**
--dontwarn androidx.camera.**
+# Kharch Native Services, WorkManager & Kotlin Coroutines
+-keep class com.kharch.kharch_mobile.** { *; }
+-keep class androidx.work.** { *; }
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-dontwarn kotlinx.coroutines.**

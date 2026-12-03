@@ -4,6 +4,7 @@ import '../providers/app_state.dart';
 import '../theme/arcade_theme.dart';
 import '../widgets/arcade_card.dart';
 import '../widgets/kharch_logo.dart';
+import '../widgets/mascot_badge.dart';
 import 'add_pay_screen.dart';
 import 'analytics_screen.dart';
 import 'inbox_screen.dart';
@@ -21,32 +22,12 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final TextEditingController _openingCtrl = TextEditingController();
-  bool _isSettingOpening = false;
-  int _currentNavIndex = 0; // 0: Home, 1: Reconcile/Audit, 2: Scan Action, 3: Analytics, 4: Spaces
+  int _currentNavIndex = 0; // 0: Home, 1: Check-in, 2: Scan Action, 3: Analytics, 4: Sort
 
   @override
   void initState() {
     super.initState();
     widget.appState.refreshDashboard();
-  }
-
-  @override
-  void dispose() {
-    _openingCtrl.dispose();
-    super.dispose();
-  }
-
-  void _handleSetOpening() async {
-    final amt = double.tryParse(_openingCtrl.text);
-    if (amt == null || amt < 0) return;
-
-    setState(() => _isSettingOpening = true);
-    await widget.appState.setOpeningBalance(amt);
-    if (mounted) {
-      _openingCtrl.clear();
-      setState(() => _isSettingOpening = false);
-    }
   }
 
   void _onBottomNavTap(int index) {
@@ -60,7 +41,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       listenable: widget.appState,
       builder: (context, _) {
         return Scaffold(
-          backgroundColor: ArcadeTheme.lightCanvas,
+          backgroundColor: ArcadeTheme.canvas(context),
           body: IndexedStack(
             index: _currentNavIndex,
             children: [
@@ -87,7 +68,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final data = widget.appState.dashboardData;
     final activeSpace = widget.appState.activeSpace;
 
-    final openingBalance = (data?['openingBalance'] ?? 0.0).toDouble();
     final monthEarned = (data?['monthEarned'] ?? data?['monthlyIncome'] ?? 0.0).toDouble();
     final monthSpent = (data?['monthSpent'] ?? data?['monthlyExpense'] ?? 0.0).toDouble();
     final todaySpent = (data?['todaySpent'] ?? 0.0).toDouble();
@@ -102,12 +82,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final now = DateTime.now();
     final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final dateStr = '${now.day} ${months[now.month - 1]} ${now.year}';
-    final monthStr = '${months[now.month - 1]} ${now.year}';
 
     return Scaffold(
-      backgroundColor: ArcadeTheme.darkCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       appBar: AppBar(
-        backgroundColor: ArcadeTheme.darkCanvas,
+        backgroundColor: ArcadeTheme.canvas(context),
         elevation: 0,
         titleSpacing: 16,
         automaticallyImplyLeading: false,
@@ -203,97 +182,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Conditional Warning: Set Opening Balance
-              if (openingBalance == 0) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: ArcadeTheme.cardWhite,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: ArcadeTheme.pureBlack, width: 2),
-                    boxShadow: ArcadeTheme.neoShadow(offset: const Offset(3, 3)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.warning_amber_rounded, color: ArcadeTheme.pureBlack, size: 18),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Set $monthStr Opening Balance',
-                            style: const TextStyle(
-                              color: ArcadeTheme.pureBlack,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'To calculate monthly reconciliation and cashflow, enter your starting bank balance.',
-                        style: TextStyle(color: ArcadeTheme.slateDark, fontSize: 11, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _openingCtrl,
-                              keyboardType: TextInputType.number,
-                              style: const TextStyle(
-                                color: ArcadeTheme.pureBlack,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13,
-                              ),
-                              decoration: InputDecoration(
-                                hintText: 'e.g. ₹25,000',
-                                hintStyle: const TextStyle(color: ArcadeTheme.slateMuted, fontSize: 12),
-                                filled: true,
-                                fillColor: ArcadeTheme.lightCanvas,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: ArcadeTheme.pureBlack, width: 1.5),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: _handleSetOpening,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: ArcadeTheme.punchPink,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: ArcadeTheme.pureBlack, width: 2),
-                                boxShadow: ArcadeTheme.neoShadow(offset: const Offset(2, 2)),
-                              ),
-                              child: _isSettingOpening
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: ArcadeTheme.pureWhite),
-                                    )
-                                  : const Text(
-                                      'SAVE',
-                                      style: TextStyle(
-                                        color: ArcadeTheme.pureWhite,
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
+              // 1. Primary Hero Card (Privacy-first: Today's Spent)
 
               // 2. HERO TODAY'S EXPENSES CARD (Punch Pink Neo-Brutal styling)
               // Note: Expected Current Balance is placed in Audit/Reconcile tab for privacy
@@ -307,16 +196,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       children: [
                         Row(
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: ArcadeTheme.acidYellow,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: ArcadeTheme.pureBlack, width: 1.5),
-                              ),
-                              child: const Icon(Icons.flash_on_rounded, size: 14, color: ArcadeTheme.pureBlack),
-                            ),
-                            const SizedBox(width: 8),
+                            const MascotBadge(size: 48, type: MascotType.charmCoinHero),
+                            const SizedBox(width: 10),
                             const Text(
                               "TODAY'S SPENT",
                               style: TextStyle(
@@ -789,7 +670,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
             _buildNavItem(0, 'Home', Icons.home_rounded, ArcadeTheme.punchPink),
-            _buildNavItem(1, 'Audit', Icons.fact_check_rounded, ArcadeTheme.punchPink),
+            _buildNavItem(1, 'Check-in', Icons.fact_check_rounded, ArcadeTheme.punchPink),
             // Central Elevated Scan & Pay Button (camera opens by default)
             GestureDetector(
               onTap: () => _onBottomNavTap(2),
@@ -810,7 +691,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             _buildNavItem(3, 'Analytics', Icons.bar_chart_rounded, ArcadeTheme.punchPink),
-            _buildInboxNavItem(4, 'Inbox', Icons.inbox_rounded, ArcadeTheme.punchPink, widget.appState.inboxData?['unreadCount'] ?? 0),
+            _buildInboxNavItem(4, 'Sort', Icons.inbox_rounded, ArcadeTheme.punchPink, widget.appState.inboxData?['unreadCount'] ?? 0),
           ],
         ),
       ),

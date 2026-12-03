@@ -100,7 +100,7 @@ const PARSERS = {
 function parseBankSMS(body) {
   // Debit patterns: "INR 500.00 debited from A/C XX1234 on UPI ref 123456789012"
   const debitPatterns = [
-    /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:debited|spent|paid|sent)(?:\s+(?:from|for|to)\s+(?:a\/c|acc|account)?\s*[xX*]{0,10}(\d{4}))?.+?(?:upi|ref(?:\s*no)?\.?|utr)\s*[:.\s]*(\d{12})?/i,
+    /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:debited|spent|paid|sent|transferred)/i,
     /(?:debited|paid|spent)\s+(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)(?:.+?(?:upi|ref)\s*[:.\s]*(\d{12})?)?/i,
     /(?:debited\s+by|sent)\s+(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
     /(?:debited|spent|paid)\s+(?:for|to|with)?\s*(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
@@ -121,8 +121,8 @@ function parseBankSMS(body) {
   // e.g. "Salary of Rs. 85,000 credited to A/c...", "credited with INR 75,000", "Rs 65000 deposited towards Salary"
   const creditPatterns = [
     /(?:salary|stipend|payroll)(?:\s+of)?\s*(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:credited|received|deposited)(?:\s+(?:with|by|for|to))?\s*(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:credited|received|deposited)/i,
+    /(?:credited|received|deposited|refunded)(?:\s+(?:with|by|for|to))?\s*(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:credited|received|deposited|refunded)/i,
   ];
   for (const pattern of creditPatterns) {
     const m = body.match(pattern);
@@ -180,24 +180,35 @@ export function parseNotification(packageName, rawTitle = '', rawBody = '', even
     || packageName === 'com.apple.sms'
     || packageName === 'iOS_Shortcut';
 
-  if (isMessagingApp || !appParser) {
-    const result = parseBankSMS(rawText);
-    if (result && result.amount > 0) {
-      return {
-        type: result.type,
-        amount: result.amount,
-        counterparty: result.counterparty || '',
-        referenceId,
-        parseStatus: 'parsed',
-      };
-    }
+  // Fallback to generic bank/UPI SMS parser whenever app-specific parser returns null
+  const result = parseBankSMS(rawText);
+  if (result && result.amount > 0) {
+    return {
+      type: result.type,
+      txnKind: classifyTxnKind(rawText, result.type),
+      amount: result.amount,
+      counterparty: result.counterparty || '',
+      referenceId,
+      parseStatus: 'parsed',
+    };
   }
 
   return {
     type: 'UNKNOWN',
+    txnKind: 'EXPENSE',
     amount: 0,
     counterparty: '',
     referenceId,
     parseStatus: 'unparsed',
   };
+}
+
+const INVESTMENT_PATTERN = /(?:iccl|indian clearing corp|bse star|nse clearing|zerodha|coin by zerodha|groww|kuvera|indmoney|paytm money|upstox|angel one|mfcentral|cams|kfintech|\bsip\b|mutual fund|\bnps\b|\bppf\b)/i;
+const SELF_TRANSFER_PATTERN = /(?:self transfer|own account)/i;
+
+export function classifyTxnKind(rawText = '', type = 'DEBIT') {
+  if (INVESTMENT_PATTERN.test(rawText)) return 'INVESTMENT';
+  if (SELF_TRANSFER_PATTERN.test(rawText)) return 'SELF_TRANSFER';
+  if (type === 'CREDIT') return 'INCOME';
+  return 'EXPENSE';
 }

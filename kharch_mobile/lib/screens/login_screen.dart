@@ -6,6 +6,7 @@ import '../widgets/arcade_button.dart';
 import '../widgets/arcade_card.dart';
 import '../widgets/google_logo.dart';
 import '../widgets/kharch_logo.dart';
+import '../widgets/mascot_badge.dart';
 
 class LoginScreen extends StatefulWidget {
   final AppState appState;
@@ -51,7 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ArcadeTheme.darkCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -80,8 +81,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Clean App Logo
-                const KharchLogo(size: 88),
+                // Kharch 3D Charm + Logo
+                const MascotBadge(size: 130, type: MascotType.charmSunglassesCoin),
+                const SizedBox(height: 16),
+                const KharchLogo(size: 64),
                 const SizedBox(height: 16),
 
                 // App Title & Tagline

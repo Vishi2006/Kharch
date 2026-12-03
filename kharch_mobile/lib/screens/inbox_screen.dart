@@ -568,9 +568,9 @@ class _InboxScreenState extends State<InboxScreen> {
         final allUnmatched = [...unmatchedEvents, ...unknownAttempts];
 
         return Scaffold(
-          backgroundColor: ArcadeTheme.lightCanvas,
+          backgroundColor: ArcadeTheme.canvas(context),
           appBar: AppBar(
-            backgroundColor: ArcadeTheme.lightCanvas,
+            backgroundColor: ArcadeTheme.canvas(context),
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: widget.isEmbedded

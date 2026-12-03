@@ -1,10 +1,11 @@
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../data/local_db.dart';
 import '../providers/app_state.dart';
-import '../services/api_service.dart';
+import '../services/native_bridge.dart';
+import '../services/sync_engine.dart';
 import '../theme/arcade_theme.dart';
 import '../widgets/arcade_button.dart';
 
@@ -26,7 +27,7 @@ class AddPayScreen extends StatefulWidget {
   State<AddPayScreen> createState() => _AddPayScreenState();
 }
 
-class _AddPayScreenState extends State<AddPayScreen> {
+class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver {
   late int _activeTab; // 0: Add, 1: QR Pay
 
   // --- Manual Add State ---
@@ -97,16 +98,22 @@ class _AddPayScreenState extends State<AddPayScreen> {
   final Set<String> _userAddedTitles = {};
 
   // --- QR Pay State ---
-  final MobileScannerController _scannerCtrl = MobileScannerController();
   final TextEditingController _payeeVpaCtrl = TextEditingController();
   final TextEditingController _payeeNameCtrl = TextEditingController();
   final TextEditingController _qrAmountCtrl = TextEditingController();
   bool _isProcessing = false;
   bool _hasScanned = false;
+  String? _rawQrPayload;
+  bool _isVerifiedMerchant = false;
+  bool _awaitingUpiReturn = false;
+  double _pendingReturnAmount = 0.0;
+  String _pendingReturnPayee = '';
+  String _pendingReturnTitle = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _activeTab = widget.initialTab;
   }
 
@@ -126,13 +133,84 @@ class _AddPayScreenState extends State<AddPayScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _customTitleCtrl.dispose();
     _noteCtrl.dispose();
-    _scannerCtrl.dispose();
     _payeeVpaCtrl.dispose();
     _payeeNameCtrl.dispose();
     _qrAmountCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _awaitingUpiReturn && mounted) {
+      _awaitingUpiReturn = false;
+      _showUpiReturnSheet();
+    }
+  }
+
+  void _showUpiReturnSheet() {
+    final amt = _pendingReturnAmount;
+    final payee = _pendingReturnPayee;
+    final title = _pendingReturnTitle;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: ArcadeTheme.lightSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Paid ₹${amt.toStringAsFixed(0)} to $payee?',
+              style: ArcadeTheme.arcadeTitle,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Tap Yes to log it immediately, or Cancel if the payment was aborted.',
+              style: TextStyle(color: ArcadeTheme.textSecondary(context)),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: ArcadeButton(
+                    text: 'Not Paid',
+                    backgroundColor: ArcadeTheme.lightSurfaceElevated,
+                    textColor: ArcadeTheme.pureBlack,
+                    onTap: () => Navigator.pop(ctx),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ArcadeButton(
+                    text: 'Yes, Log It',
+                    backgroundColor: ArcadeTheme.acidYellow,
+                    textColor: ArcadeTheme.pureBlack,
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.appState.addTransaction(
+                        amount: amt,
+                        title: title,
+                        type: 'expense',
+                        importance: _importance,
+                        note: _noteCtrl.text.trim(),
+                      );
+                      if (mounted) Navigator.pop(context);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _onKeypadTap(String val) {
@@ -225,28 +303,35 @@ class _AddPayScreenState extends State<AddPayScreen> {
     }
   }
 
-  void _onDetect(BarcodeCapture capture) {
-    if (_hasScanned) return;
-    for (final barcode in capture.barcodes) {
-      final code = barcode.rawValue;
-      if (code != null && code.startsWith('upi://')) {
-        HapticFeedback.mediumImpact();
-        setState(() {
-          _hasScanned = true;
-          _parseUpiUri(code);
-        });
-        break;
-      }
+  Future<void> _startNativeQrScan() async {
+    HapticFeedback.mediumImpact();
+    final code = await NativeBridge.scanQrCode();
+    if (code != null && code.startsWith('upi://')) {
+      setState(() {
+        _hasScanned = true;
+        _parseUpiUri(code);
+      });
+    } else if (code != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Not a valid UPI QR code')),
+      );
     }
   }
 
   void _parseUpiUri(String uriStr) {
     try {
       final uri = Uri.parse(uriStr);
+      _rawQrPayload = uriStr;
+      final mc = uri.queryParameters['mc'];
+      final sign = uri.queryParameters['sign'];
+      _isVerifiedMerchant =
+          mc != null && mc != '0000' && sign != null && sign.isNotEmpty;
       _payeeVpaCtrl.text = uri.queryParameters['pa'] ?? '';
       _payeeNameCtrl.text = uri.queryParameters['pn'] ?? 'UPI Merchant';
       _qrAmountCtrl.text = uri.queryParameters['am'] ?? '';
     } catch (_) {
+      _rawQrPayload = null;
+      _isVerifiedMerchant = false;
       _payeeVpaCtrl.text = '';
       _payeeNameCtrl.text = 'UPI Merchant';
       _qrAmountCtrl.text = '';
@@ -292,25 +377,47 @@ class _AddPayScreenState extends State<AddPayScreen> {
 
     final paymentAttemptId = 'att_${DateTime.now().millisecondsSinceEpoch}';
 
-    // Asynchronous non-blocking payment attempt recording
+    // Local-first outbox recording (works offline)
     unawaited(
-      ApiService.instance.post('/api/payment-attempts', {
-        'paymentAttemptId': paymentAttemptId,
-        'amount': amtVal,
-        'payeeVpa': payeeVpa,
-        'payeeName': payeeName,
-        'category': _selectedCategory,
-        'title': title,
-        'importance': _importance,
-        'note': _noteCtrl.text.trim(),
-        'status': 'PENDING',
-      }).catchError((e) => <String, dynamic>{'error': e.toString()}),
+      LocalDb.instance.enqueueOutboxEvent(
+        eventId: paymentAttemptId,
+        eventType: 'PAYMENT_ATTEMPT',
+        payload: {
+          'paymentAttemptId': paymentAttemptId,
+          'amount': amtVal,
+          'payeeVpa': payeeVpa,
+          'payeeName': payeeName,
+          'category': _selectedCategory,
+          'title': title,
+          'importance': _importance,
+          'note': _noteCtrl.text.trim(),
+          'status': 'PENDING',
+        },
+      ).then((_) => SyncEngine.instance.flushOutbox()),
     );
 
-    // Build UPI intent URI
-    final intentUri = Uri.parse(
-      'upi://pay?pa=$payeeVpa&pn=${Uri.encodeComponent(payeeName)}&am=$amtVal&cu=INR&tr=$paymentAttemptId',
-    );
+    _awaitingUpiReturn = true;
+    _pendingReturnAmount = amtVal;
+    _pendingReturnPayee = payeeName;
+    _pendingReturnTitle = title;
+
+    // Preserve raw cryptographic signature for verified merchant QRs
+    final Uri intentUri;
+    if (_isVerifiedMerchant && _rawQrPayload != null) {
+      intentUri = Uri.parse(_rawQrPayload!);
+    } else {
+      await Clipboard.setData(ClipboardData(text: payeeVpa));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Copied UPI ID — paste in your UPI app if needed'),
+          ),
+        );
+      }
+      intentUri = Uri.parse(
+        'upi://pay?pa=$payeeVpa&pn=${Uri.encodeComponent(payeeName)}&am=$amtVal&cu=INR',
+      );
+    }
 
     try {
       final launched = await launchUrl(
@@ -339,9 +446,9 @@ class _AddPayScreenState extends State<AddPayScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ArcadeTheme.lightCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       appBar: AppBar(
-        backgroundColor: ArcadeTheme.lightCanvas,
+        backgroundColor: ArcadeTheme.canvas(context),
         elevation: 0,
         automaticallyImplyLeading: false,
         leading: widget.isEmbedded
@@ -782,50 +889,39 @@ class _AddPayScreenState extends State<AddPayScreen> {
   Widget _buildQrPayView() {
     return Column(
       children: [
-        // Camera Viewfinder
+        // Native Play Services QR Scanner Launch Area
         Expanded(
           flex: 4,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              MobileScanner(
-                controller: _scannerCtrl,
-                onDetect: _onDetect,
-              ),
-              // Viewfinder square with high-contrast Acid Yellow border (Clean, no dark shadow)
-              Container(
-                width: 220,
-                height: 220,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: ArcadeTheme.acidYellow,
-                    width: 3.5,
+          child: Container(
+            width: double.infinity,
+            color: ArcadeTheme.lightCanvas,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 88,
+                  height: 88,
+                  decoration: ArcadeTheme.neoBox(
+                    fillColor: ArcadeTheme.acidYellow,
+                    radius: 20,
                   ),
-                ),
-              ),
-              // Instructions tag
-              Positioned(
-                bottom: 14,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
+                  child: const Icon(
+                    Icons.qr_code_scanner_rounded,
+                    size: 44,
                     color: ArcadeTheme.pureBlack,
-                    borderRadius: BorderRadius.circular(ArcadeTheme.pillRadius),
-                    border: Border.all(color: ArcadeTheme.acidYellow, width: 1.5),
-                  ),
-                  child: const Text(
-                    'POINT CAMERA AT ANY UPI QR CODE',
-                    style: TextStyle(
-                      color: ArcadeTheme.acidYellow,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                    ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 16),
+                ArcadeButton(
+                  text: 'SCAN UPI QR CODE',
+                  icon: Icons.camera_alt_rounded,
+                  backgroundColor: ArcadeTheme.acidYellow,
+                  textColor: ArcadeTheme.pureBlack,
+                  onTap: _startNativeQrScan,
+                ),
+              ],
+            ),
           ),
         ),
 

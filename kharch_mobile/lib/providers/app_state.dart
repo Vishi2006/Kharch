@@ -1,9 +1,11 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/local_db.dart';
 import '../services/api_service.dart';
 import '../services/native_bridge.dart';
+import '../services/sync_engine.dart';
 
 class AppState extends ChangeNotifier {
   final ApiService _api = ApiService.instance;
@@ -32,6 +34,7 @@ class AppState extends ChangeNotifier {
   // Background permission states
   bool _isNotificationListenerGranted = false;
   bool _isBatteryOptimizationIgnored = false;
+  ThemeMode _themeMode = ThemeMode.system;
 
   bool get isInitialized => _isInitialized;
   bool get isLoading => _isLoading;
@@ -47,15 +50,32 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> get titles => _titles;
   bool get isNotificationListenerGranted => _isNotificationListenerGranted;
   bool get isBatteryOptimizationIgnored => _isBatteryOptimizationIgnored;
+  ThemeMode get themeMode => _themeMode;
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('theme_mode', mode.name);
+  }
 
   Future<void> init() async {
     _isLoading = true;
     notifyListeners();
 
     await _api.init();
+    await LocalDb.instance.database;
+    SyncEngine.instance.flushOutbox();
     await checkNativePermissions();
 
     final prefs = await SharedPreferences.getInstance();
+    final savedTheme = prefs.getString('theme_mode');
+    if (savedTheme != null) {
+      _themeMode = ThemeMode.values.firstWhere(
+        (m) => m.name == savedTheme,
+        orElse: () => ThemeMode.system,
+      );
+    }
     final cachedUserJson = prefs.getString('cached_user');
     if (cachedUserJson != null) {
       try {
@@ -330,24 +350,37 @@ class AppState extends ChangeNotifier {
   }) async {
     if (_activeSpace == null) return false;
 
+    final nowIso = date ?? DateTime.now().toIso8601String();
+    final localId = 'local_${DateTime.now().microsecondsSinceEpoch}';
     final body = {
       'spaceId': _activeSpace!['_id'],
       'amount': amount,
       'title': title,
       'type': type,
       'importance': type == 'expense' ? (importance ?? 'essential') : null,
-      'date': date ?? DateTime.now().toIso8601String(),
+      'date': nowIso,
       if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
     };
 
-    final res = await _api.post('/api/transactions', body);
-    if (res['error'] == null) {
+    // Optimistic local-first write (0ms offline-capable)
+    await LocalDb.instance.upsertTransaction({
+      '_id': localId,
+      ...body,
+    });
+    await LocalDb.instance.enqueueOutboxEvent(
+      eventId: localId,
+      eventType: 'ADD_TXN',
+      payload: body,
+    );
+    notifyListeners();
+
+    final synced = await SyncEngine.instance.flushOutbox();
+    if (synced > 0) {
       await refreshDashboard();
       await fetchAnalytics();
       await fetchTitles();
-      return true;
     }
-    return false;
+    return true;
   }
 
   Future<void> refreshInbox() async {

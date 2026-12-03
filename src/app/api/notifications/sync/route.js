@@ -3,7 +3,7 @@ import { connectDB } from '@/lib/mongodb';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import NotificationEvent from '@/models/NotificationEvent';
 import { parseNotification } from '@/lib/parsers/notificationParser';
-import { processNotificationEvent } from '@/lib/matchingEngine';
+import { processNotificationBatch } from '@/lib/matchingEngine';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +32,7 @@ export async function POST(request) {
 
       // Server-side parsing fallback/refinement if client couldn't parse or sent rawText
       let parsedType = event.type || 'UNKNOWN';
+      let parsedTxnKind = event.txnKind || (parsedType === 'CREDIT' ? 'INCOME' : 'EXPENSE');
       let parsedAmount = Number(event.amount) || 0;
       let parsedCounterparty = event.counterparty || '';
       let parsedReferenceId = event.referenceId || null;
@@ -41,6 +42,7 @@ export async function POST(request) {
         const serverParsed = parseNotification(event.sourceApp, '', event.rawText, timestamp.getTime());
         if (serverParsed.amount > 0) {
           parsedType = serverParsed.type;
+          parsedTxnKind = serverParsed.txnKind || parsedTxnKind;
           parsedAmount = serverParsed.amount;
           parsedCounterparty = serverParsed.counterparty || parsedCounterparty;
           parsedReferenceId = serverParsed.referenceId || parsedReferenceId;
@@ -64,6 +66,7 @@ export async function POST(request) {
               timestampRoundedToMinute,
               sourceApp: event.sourceApp || 'unknown',
               rawText: event.rawText || '',
+              txnKind: parsedTxnKind,
               parseStatus,
               status: 'UNMATCHED',
             },
@@ -75,24 +78,14 @@ export async function POST(request) {
 
     const result = await NotificationEvent.bulkWrite(operations, { ordered: false });
 
-    // Run matching engine on unmatched events
+    // Run batched matching engine on unmatched events (eliminates N+1 queries)
     const idempotencyKeys = events.map((e) => e.idempotencyKey);
     const savedEvents = await NotificationEvent.find({
       idempotencyKey: { $in: idempotencyKeys },
       status: 'UNMATCHED',
     });
 
-    let autoMergedCount = 0;
-    for (const savedEvent of savedEvents) {
-      try {
-        const matchRes = await processNotificationEvent(savedEvent);
-        if (matchRes.matched && matchRes.confidence === 'HIGH') {
-          autoMergedCount++;
-        }
-      } catch (err) {
-        console.error('Matching engine error on event:', err);
-      }
-    }
+    const { autoMergedCount } = await processNotificationBatch(auth.user._id, savedEvents);
 
     return NextResponse.json({
       success: true,

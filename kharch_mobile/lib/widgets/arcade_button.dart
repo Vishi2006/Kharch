@@ -6,8 +6,8 @@ import 'cute_coin_loader.dart';
 class ArcadeButton extends StatefulWidget {
   final String text;
   final VoidCallback? onTap;
-  final Color backgroundColor;
-  final Color textColor;
+  final Color? backgroundColor;
+  final Color? textColor;
   final IconData? icon;
   final bool isLoading;
   final String loadingText;
@@ -20,8 +20,8 @@ class ArcadeButton extends StatefulWidget {
     super.key,
     required this.text,
     this.onTap,
-    this.backgroundColor = ArcadeTheme.acidYellow,
-    this.textColor = ArcadeTheme.pureBlack,
+    this.backgroundColor,
+    this.textColor,
     this.icon,
     this.isLoading = false,
     this.loadingText = 'Crunching...',
@@ -46,11 +46,11 @@ class _ArcadeButtonState extends State<ArcadeButton> {
   @override
   Widget build(BuildContext context) {
     final effectiveShadow = _isPressed || widget.isLoading
-        ? const Offset(1, 1)
-        : const Offset(4, 4);
+        ? const Offset(0, 2)
+        : const Offset(0, 4);
 
     final effectiveTranslation = _isPressed || widget.isLoading
-        ? const Offset(2, 2)
+        ? const Offset(0, 2)
         : Offset.zero;
 
     return GestureDetector(
@@ -82,11 +82,13 @@ class _ArcadeButtonState extends State<ArcadeButton> {
         height: widget.height,
         decoration: BoxDecoration(
           color: widget.onTap == null
-              ? ArcadeTheme.slateMuted.withValues(alpha: 0.5)
-              : widget.backgroundColor,
+              ? ArcadeTheme.slateMuted.withValues(alpha: 0.35)
+              : (widget.backgroundColor ?? ArcadeTheme.accent(context)),
           borderRadius: BorderRadius.circular(widget.radius),
           border: Border.all(
-            color: ArcadeTheme.pureBlack,
+            color: widget.backgroundColor != null
+                ? ArcadeTheme.border(context)
+                : Colors.transparent,
             width: ArcadeTheme.borderWidth,
           ),
           boxShadow: ArcadeTheme.neoShadow(offset: effectiveShadow),
@@ -102,10 +104,10 @@ class _ArcadeButtonState extends State<ArcadeButton> {
                   Text(
                     widget.loadingText,
                     style: TextStyle(
-                      color: widget.textColor,
-                      fontWeight: FontWeight.w900,
+                      color: widget.textColor ?? Colors.white,
+                      fontWeight: FontWeight.w600,
                       fontSize: widget.fontSize,
-                      letterSpacing: 0.5,
+                      letterSpacing: 0.2,
                     ),
                   ),
                 ],
@@ -115,16 +117,20 @@ class _ArcadeButtonState extends State<ArcadeButton> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (widget.icon != null) ...[
-                    Icon(widget.icon, color: widget.textColor, size: 20),
+                    Icon(
+                      widget.icon,
+                      color: widget.textColor ?? Colors.white,
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                   ],
                   Text(
                     widget.text,
                     style: TextStyle(
-                      color: widget.textColor,
-                      fontWeight: FontWeight.w900,
+                      color: widget.textColor ?? Colors.white,
+                      fontWeight: FontWeight.w600,
                       fontSize: widget.fontSize,
-                      letterSpacing: 0.6,
+                      letterSpacing: 0.2,
                     ),
                   ),
                 ],

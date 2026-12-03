@@ -64,9 +64,9 @@ class _SpacesScreenState extends State<SpacesScreen> {
         final activeSpace = widget.appState.activeSpace;
 
         return Scaffold(
-          backgroundColor: ArcadeTheme.darkCanvas,
+          backgroundColor: ArcadeTheme.canvas(context),
           appBar: AppBar(
-            backgroundColor: ArcadeTheme.darkCanvas,
+            backgroundColor: ArcadeTheme.canvas(context),
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: widget.isEmbedded

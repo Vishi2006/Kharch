@@ -252,6 +252,12 @@
       "namedRegex": "^/api/transactions(?:/)?$"
     },
     {
+      "page": "/api/transactions/analytics",
+      "regex": "^/api/transactions/analytics(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/transactions/analytics(?:/)?$"
+    },
+    {
       "page": "/api/transactions/dashboard",
       "regex": "^/api/transactions/dashboard(?:/)?$",
       "routeKeys": {},

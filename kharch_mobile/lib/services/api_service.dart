@@ -13,10 +13,12 @@ class ApiService {
 
   static const String _keyBaseUrl = 'kharch_api_base_url';
   static const String _keyToken = 'kharch_auth_token';
+  static const String _keyDeviceToken = 'kharch_device_token';
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   String _baseUrl = envBackendUrl;
   String? _token;
+  String? _deviceToken;
 
   static final ApiService instance = ApiService._internal();
   ApiService._internal();
@@ -28,11 +30,39 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     _baseUrl = prefs.getString(_keyBaseUrl) ?? envBackendUrl;
     _token = await _storage.read(key: _keyToken);
+    _deviceToken = await _storage.read(key: _keyDeviceToken);
 
-    // Also sync to shared preferences for native Android notification service
-    if (_token != null) {
-      await prefs.setString(_keyToken, _token!);
-      await NativeBridge.saveServerConfig(_token!, _baseUrl);
+    // Guarantee native config sync & flush on every app startup
+    final effectiveNativeToken = (_deviceToken != null && _deviceToken!.isNotEmpty)
+        ? _deviceToken!
+        : _token;
+    if (effectiveNativeToken != null && effectiveNativeToken.isNotEmpty) {
+      await prefs.setString(_keyToken, _token ?? effectiveNativeToken);
+      await NativeBridge.saveServerConfig(effectiveNativeToken, _baseUrl);
+      await NativeBridge.flushPendingNotifications();
+    }
+
+    if (_token != null && (_deviceToken == null || _deviceToken!.isEmpty)) {
+      // Fetch long-lived DeviceToken in background without blocking startup
+      ensureDeviceTokenAndSync();
+    }
+  }
+
+  Future<void> ensureDeviceTokenAndSync() async {
+    if (_token == null || _token!.isEmpty) return;
+    try {
+      final res = await post('/api/companion/token', {
+        'deviceName': 'Android Companion',
+      });
+      final newDeviceToken = res['token']?.toString();
+      if (newDeviceToken != null && newDeviceToken.isNotEmpty) {
+        _deviceToken = newDeviceToken;
+        await _storage.write(key: _keyDeviceToken, value: newDeviceToken);
+        await NativeBridge.saveServerConfig(newDeviceToken, _baseUrl);
+        await NativeBridge.flushPendingNotifications();
+      }
+    } catch (_) {
+      // Fallback remains _token if companion token endpoint fails
     }
   }
 
@@ -40,8 +70,11 @@ class ApiService {
     _baseUrl = url.trim().replaceAll(RegExp(r'/+$'), '');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyBaseUrl, _baseUrl);
-    if (_token != null) {
-      await NativeBridge.saveServerConfig(_token!, _baseUrl);
+    final effectiveNativeToken = (_deviceToken != null && _deviceToken!.isNotEmpty)
+        ? _deviceToken!
+        : _token;
+    if (effectiveNativeToken != null && effectiveNativeToken.isNotEmpty) {
+      await NativeBridge.saveServerConfig(effectiveNativeToken, _baseUrl);
     }
   }
 
@@ -49,13 +82,22 @@ class ApiService {
     _token = token;
     final prefs = await SharedPreferences.getInstance();
     if (token == null) {
+      _deviceToken = null;
       await _storage.delete(key: _keyToken);
+      await _storage.delete(key: _keyDeviceToken);
       await prefs.remove(_keyToken);
       await NativeBridge.saveServerConfig('', _baseUrl);
     } else {
       await _storage.write(key: _keyToken, value: token);
       await prefs.setString(_keyToken, token);
-      await NativeBridge.saveServerConfig(token, _baseUrl);
+      final effectiveNativeToken = (_deviceToken != null && _deviceToken!.isNotEmpty)
+          ? _deviceToken!
+          : token;
+      await NativeBridge.saveServerConfig(effectiveNativeToken, _baseUrl);
+      await NativeBridge.flushPendingNotifications();
+      if (_deviceToken == null || _deviceToken!.isEmpty) {
+        ensureDeviceTokenAndSync();
+      }
     }
   }
 
@@ -101,6 +143,18 @@ class ApiService {
     try {
       final response = await http
           .put(uri, headers: _buildHeaders(), body: jsonEncode(body))
+          .timeout(const Duration(seconds: 25));
+      return _processResponse(response);
+    } catch (e) {
+      return {'error': 'Network error: ${e.toString()}', 'status': 500};
+    }
+  }
+
+  Future<Map<String, dynamic>> patch(String endpoint, Map<String, dynamic> body) async {
+    final uri = Uri.parse('$_baseUrl$endpoint');
+    try {
+      final response = await http
+          .patch(uri, headers: _buildHeaders(), body: jsonEncode(body))
           .timeout(const Duration(seconds: 25));
       return _processResponse(response);
     } catch (e) {

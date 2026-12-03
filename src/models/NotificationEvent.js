@@ -53,6 +53,16 @@ const NotificationEventSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    rawTextExpiresAt: {
+      type: Date,
+      default: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      index: { expireAfterSeconds: 0 },
+    },
+    txnKind: {
+      type: String,
+      enum: ['EXPENSE', 'INCOME', 'SELF_TRANSFER', 'INVESTMENT'],
+      default: 'EXPENSE',
+    },
     parseStatus: {
       type: String,
       enum: ['parsed', 'unparsed'],

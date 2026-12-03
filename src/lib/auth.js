@@ -30,15 +30,23 @@ export async function getAuthenticatedUser(request) {
   try {
     const deviceRecord = await DeviceToken.findOne({ token }).populate('userId');
     if (deviceRecord?.userId) {
-      deviceRecord.lastUsedAt = new Date();
-      await deviceRecord.save();
+      const now = Date.now();
+      const lastUsed = deviceRecord.lastUsedAt ? new Date(deviceRecord.lastUsedAt).getTime() : 0;
+      if (!lastUsed || now - lastUsed > 24 * 60 * 60 * 1000) {
+        deviceRecord.lastUsedAt = new Date(now);
+        await deviceRecord.save();
+      }
       return { user: deviceRecord.userId, deviceId: deviceRecord.deviceId };
     }
   } catch {}
 
   // 4. Verify as JWT session token
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw new Error('JWT_SECRET environment variable is required');
+  }
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret_key');
+    const decoded = jwt.verify(token, jwtSecret);
     const user = await User.findById(decoded.id).select('-googleId');
     if (user) return { user, deviceId: null };
   } catch {}

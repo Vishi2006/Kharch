@@ -66,9 +66,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final todaySpentDay = (widget.appState.dashboardData?['todaySpent'] as num?)?.toDouble() ?? 0.0;
 
         return Scaffold(
-          backgroundColor: ArcadeTheme.lightCanvas,
+          backgroundColor: ArcadeTheme.canvas(context),
           appBar: AppBar(
-            backgroundColor: ArcadeTheme.lightCanvas,
+            backgroundColor: ArcadeTheme.canvas(context),
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: widget.isEmbedded

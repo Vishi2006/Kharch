@@ -18,6 +18,16 @@ const TransactionSchema = new mongoose.Schema({
     enum: ['income', 'expense', 'investment', 'savings'],
     required: true,
   },
+  txnKind: {
+    type: String,
+    enum: ['EXPENSE', 'INCOME', 'SELF_TRANSFER', 'INVESTMENT'],
+    default: 'EXPENSE',
+  },
+  investmentMeta: {
+    platform: { type: String, trim: true },
+    schemeHint: { type: String, trim: true },
+    folioHint: { type: String, trim: true },
+  },
   amount: {
     type: Number,
     required: true,

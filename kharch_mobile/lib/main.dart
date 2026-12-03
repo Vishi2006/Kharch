@@ -42,47 +42,36 @@ class _KharchAppState extends State<KharchApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Kharch',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: ArcadeTheme.lightCanvas,
-        colorScheme: const ColorScheme.light(
-          primary: ArcadeTheme.punchPink,
-          secondary: ArcadeTheme.acidYellow,
-          surface: ArcadeTheme.cardWhite,
-        ),
-      ),
-      home: ListenableBuilder(
-        listenable: widget.appState,
-        builder: (context, _) {
-          if (!widget.appState.isInitialized) {
-            return const Scaffold(
-              backgroundColor: ArcadeTheme.darkCanvas,
-              body: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    KharchLogo(size: 72),
-                    SizedBox(height: 24),
-                    CuteCoinLoader(
-                      message: 'Compiling your transactions...',
-                      coinSize: 28,
+    return ListenableBuilder(
+      listenable: widget.appState,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Kharch',
+          debugShowCheckedModeBanner: false,
+          theme: ArcadeTheme.lightTheme,
+          themeMode: ThemeMode.light,
+          home: !widget.appState.isInitialized
+              ? Scaffold(
+                  backgroundColor: ArcadeTheme.canvas(context),
+                  body: const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        KharchLogo(size: 72),
+                        SizedBox(height: 24),
+                        CuteCoinLoader(
+                          message: 'Compiling your transactions...',
+                          coinSize: 28,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          if (widget.appState.isAuthenticated) {
-            return DashboardScreen(appState: widget.appState);
-          } else {
-            return LoginScreen(appState: widget.appState);
-          }
-        },
-      ),
+                  ),
+                )
+              : widget.appState.isAuthenticated
+                  ? DashboardScreen(appState: widget.appState)
+                  : LoginScreen(appState: widget.appState),
+        );
+      },
     );
   }
 }

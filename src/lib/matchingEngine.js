@@ -196,7 +196,67 @@ async function processNotificationEvent(event) {
   }
 }
 
+/**
+ * Batch matching engine: fetches candidate PaymentAttempts & MerchantMappings
+ * in 2 batch queries for the entire sync batch, eliminating N+1 queries.
+ */
+async function processNotificationBatch(userId, events) {
+  if (!Array.isArray(events) || events.length === 0) return { autoMergedCount: 0 };
+
+  const timestamps = events.map((e) => new Date(e.timestamp).getTime());
+  const windowMs = 5 * 60 * 1000;
+  const minTime = new Date(Math.min(...timestamps) - windowMs);
+  const maxTime = new Date(Math.max(...timestamps) + windowMs);
+
+  const [candidateAttempts] = await Promise.all([
+    PaymentAttempt.find({
+      userId,
+      status: { $in: ['PENDING', 'UNKNOWN', 'SUBMITTED'] },
+      linkedTransactionId: { $exists: false },
+      initiatedAt: { $gte: minTime, $lte: maxTime },
+    }),
+    MerchantMapping.find({ userId }).lean(),
+  ]);
+
+  let autoMergedCount = 0;
+  const eventBulkOps = [];
+
+  for (const event of events) {
+    if (event.status === 'LINKED' || event.status === 'DISMISSED') continue;
+    const eventTime = new Date(event.timestamp).getTime();
+
+    const matches = candidateAttempts.filter((attempt) => {
+      if (attempt.amount !== event.amount) return false;
+      const diff = Math.abs(eventTime - new Date(attempt.initiatedAt).getTime());
+      return diff <= windowMs;
+    });
+
+    if (matches.length === 0) {
+      eventBulkOps.push({
+        updateOne: {
+          filter: { _id: event._id },
+          update: { $set: { matchConfidence: 'LOW' } },
+        },
+      });
+      continue;
+    }
+
+    // Only run full transaction creation for events that have a candidate match
+    const res = await processNotificationEvent(event);
+    if (res.matched && res.confidence === 'HIGH') {
+      autoMergedCount++;
+    }
+  }
+
+  if (eventBulkOps.length > 0) {
+    await NotificationEvent.bulkWrite(eventBulkOps, { ordered: false });
+  }
+
+  return { autoMergedCount };
+}
+
 export {
   processNotificationEvent,
+  processNotificationBatch,
   isCounterpartySimilar,
 };

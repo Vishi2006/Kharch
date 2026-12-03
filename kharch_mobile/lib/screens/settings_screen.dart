@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../providers/app_state.dart';
+import '../services/native_bridge.dart';
 import '../theme/arcade_theme.dart';
 import '../widgets/arcade_button.dart';
 import '../widgets/arcade_card.dart';
@@ -38,21 +39,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isBatteryIgnored = widget.appState.isBatteryOptimizationIgnored;
 
     return Scaffold(
-      backgroundColor: ArcadeTheme.darkCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       appBar: AppBar(
-        backgroundColor: ArcadeTheme.darkCanvas,
+        backgroundColor: ArcadeTheme.canvas(context),
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: ArcadeTheme.pureBlack),
+          icon: Icon(Icons.arrow_back_rounded, color: ArcadeTheme.textPrimary(context)),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
-          'SETTINGS',
+        title: Text(
+          'Settings',
           style: TextStyle(
-            color: ArcadeTheme.pureBlack,
-            fontWeight: FontWeight.w900,
+            color: ArcadeTheme.textPrimary(context),
+            fontWeight: FontWeight.w700,
             fontSize: 18,
-            letterSpacing: 0.8,
           ),
         ),
       ),
@@ -62,21 +62,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // LIVE HEALTH PILL
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: ArcadeTheme.quietBox(
+                  fillColor: isNotifGranted ? ArcadeTheme.mintTint : ArcadeTheme.punchPinkLight,
+                  borderColor: isNotifGranted ? ArcadeTheme.arcadeGreen : ArcadeTheme.punchPink,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isNotifGranted ? Icons.check_circle_rounded : Icons.pause_circle_filled_rounded,
+                      color: isNotifGranted ? ArcadeTheme.mintInk : ArcadeTheme.pinkInk,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      isNotifGranted ? 'Auto-Track Active' : 'Auto-Track Paused — Tap below to enable',
+                      style: TextStyle(
+                        color: isNotifGranted ? ArcadeTheme.mintInk : ArcadeTheme.pinkInk,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
               // PERMISSIONS & AUTO-TRACKING
-              const Text(
-                'PERMISSIONS & AUTO-TRACKING',
+              Text(
+                'Auto-Tracking & Safety',
                 style: TextStyle(
-                  color: ArcadeTheme.pureBlack,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 13,
-                  letterSpacing: 0.8,
+                  color: ArcadeTheme.textPrimary(context),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
                 ),
               ),
               const SizedBox(height: 10),
 
-              // Notification Access Card (Cream White with Neon Button)
+              // Notification Access Card
               ArcadeCard(
-                fillColor: ArcadeTheme.creamWhite,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -84,7 +110,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'NOTIFICATION LISTENER',
+                          'AUTO-TRACK UPI',
                           style: TextStyle(
                             color: ArcadeTheme.pureBlack,
                             fontWeight: FontWeight.w900,
@@ -119,7 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(color: ArcadeTheme.slateDark, fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 12),
-                    if (!isNotifGranted)
+                    if (!isNotifGranted) ...[
                       ArcadeButton(
                         text: 'GRANT ACCESS (ONCE ONLY)',
                         icon: Icons.security_rounded,
@@ -127,8 +153,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         textColor: ArcadeTheme.pureBlack,
                         onTap: () => widget.appState.openNotificationSettings(),
                         width: double.infinity,
-                      )
-                    else
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: () => NativeBridge.openAppInfoSettings(),
+                        icon: const Icon(Icons.admin_panel_settings_rounded, size: 16),
+                        label: const Text(
+                          'Android 13+ blocked? Tap here → ⋮ → Allow restricted settings',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ] else
                       Row(
                         children: const [
                           Icon(Icons.check_circle_rounded,

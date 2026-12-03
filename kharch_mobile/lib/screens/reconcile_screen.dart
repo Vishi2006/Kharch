@@ -3,6 +3,7 @@ import '../providers/app_state.dart';
 import '../theme/arcade_theme.dart';
 import '../widgets/arcade_button.dart';
 import '../widgets/arcade_card.dart';
+import '../widgets/mascot_badge.dart';
 
 class ReconcileScreen extends StatefulWidget {
   final AppState appState;
@@ -86,9 +87,9 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
     final discrepancy = actual != null ? actual - calculated : 0.0;
 
     return Scaffold(
-      backgroundColor: ArcadeTheme.lightCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       appBar: AppBar(
-        backgroundColor: ArcadeTheme.lightCanvas,
+        backgroundColor: ArcadeTheme.canvas(context),
         elevation: 0,
         automaticallyImplyLeading: false,
         leading: widget.isEmbedded
@@ -98,7 +99,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
                 onPressed: () => Navigator.pop(context),
               ),
         title: const Text(
-          'MONTHLY AUDIT & BALANCE',
+          'MONTHLY CHECK-IN',
           style: TextStyle(
             color: ArcadeTheme.pureBlack,
             fontWeight: FontWeight.w900,
@@ -113,6 +114,10 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const Center(
+                child: MascotBadge(size: 88, type: MascotType.charmVault),
+              ),
+              const SizedBox(height: 16),
               // 1. Expected Current Balance Card (Private Vault)
               ArcadeCard(
                 fillColor: ArcadeTheme.acidYellow,
@@ -219,15 +224,15 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
                 fillColor: ArcadeTheme.punchPink,
                 child: Column(
                   children: [
-                    _buildBalanceRow('Opening Balance', '₹ ${opening.toStringAsFixed(2)}', isPinkBg: true),
+                    _buildBalanceRow('Starting Balance', '₹ ${opening.toStringAsFixed(2)}', isPinkBg: true),
                     const Divider(color: ArcadeTheme.pureBlack, thickness: 1.5, height: 20),
-                    _buildBalanceRow('Calculated Ledger', '₹ ${calculated.toStringAsFixed(2)}', isPinkBg: true),
+                    _buildBalanceRow('Tracked Total', '₹ ${calculated.toStringAsFixed(2)}', isPinkBg: true),
                     if (actual != null) ...[
                       const Divider(color: ArcadeTheme.pureBlack, thickness: 1.5, height: 20),
-                      _buildBalanceRow('Actual Bank Closing', '₹ ${actual.toStringAsFixed(2)}', isPinkBg: true),
+                      _buildBalanceRow('Actual Bank Balance', '₹ ${actual.toStringAsFixed(2)}', isPinkBg: true),
                       const Divider(color: ArcadeTheme.pureBlack, thickness: 1.5, height: 20),
                       _buildBalanceRow(
-                        'Audit Discrepancy',
+                        'Unlogged Cash',
                         '₹ ${discrepancy.toStringAsFixed(2)}',
                         valueColor: ArcadeTheme.pureWhite,
                         isPinkBg: true,
@@ -241,7 +246,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
               // 4. Set Opening Balance (Light Inputs)
               if (!isLocked) ...[
                 const Text(
-                  'UPDATE OPENING BALANCE',
+                  'UPDATE STARTING BALANCE',
                   style: TextStyle(
                     color: ArcadeTheme.pureBlack,
                     fontWeight: FontWeight.w900,
@@ -334,7 +339,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
                 ),
                 const SizedBox(height: 12),
                 ArcadeButton(
-                  text: 'LOCK & RECONCILE LEDGER',
+                  text: 'COMPLETE CHECK-IN',
                   icon: Icons.verified_rounded,
                   backgroundColor: ArcadeTheme.arcadeGreen,
                   textColor: ArcadeTheme.pureBlack,
