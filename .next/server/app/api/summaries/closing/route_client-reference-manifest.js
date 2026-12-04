@@ -1,1 +1,0 @@
-globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/api/summaries/closing/route"]={"moduleLoading":{"prefix":"/_next/"},"ssrModuleMapping":{},"edgeSSRModuleMapping":{},"clientModules":{},"entryCSSFiles":{"D:\\coding\\Kharch\\src\\app\\api\\summaries\\closing\\route":[]},"rscModuleMapping":{},"edgeRscModuleMapping":{}};

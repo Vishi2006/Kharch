@@ -1,393 +1,374 @@
-'use client';
-
-import React, { useState, useEffect } from 'react';
-import { useApp } from '../context/AppContext';
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  Wallet, 
-  Plus, 
-  ArrowRightLeft, 
-  Sparkles, 
-  DollarSign, 
-  CheckCircle,
-  HelpCircle,
-  AlertTriangle,
-  Settings,
-  Inbox
-} from 'lucide-react';
 import Link from 'next/link';
-import { formatDateDMY, formatDateMY } from '../utils/date';
 
-export default function DashboardPage() {
-  const { 
-    user, 
-    activeSpace, 
-    dashboardData, 
-    isOffline, 
-    apiFetch, 
-    refreshDashboard 
-  } = useApp();
+const PROJECT_CARDS = [
+  {
+    tag: '01 · AUTO-TRACK',
+    title: 'Passive UPI & Bank SMS Capture',
+    desc: 'Reads PhonePe, GPay, Paytm, BHIM, and bank SMS alerts on-device using Android NotificationListenerService + WorkManager retry queue.',
+    accent: 'bg-[#D7F64A]',
+    badge: 'On-Device',
+  },
+  {
+    tag: '02 · SCAN & PAY',
+    title: 'Signature-Safe UPI QR Payments',
+    desc: 'Uses Google Play Services Code Scanner (0 MB bundled ML weight) and preserves NPCI cryptographic merchant signatures verbatim.',
+    accent: 'bg-[#E9509B] text-white',
+    badge: '0 MB ML',
+  },
+  {
+    tag: '03 · OFFLINE-FIRST',
+    title: '0ms SQLite Outbox & 90-Day Cache',
+    desc: 'Every manual log or payment attempt writes to local sqflite immediately and flushes FIFO when you are back online.',
+    accent: 'bg-[#39C98A]',
+    badge: 'SQLite',
+  },
+  {
+    tag: '04 · AUTO-SIP',
+    title: 'Smart Expense & Investment Split',
+    desc: 'Automatically separates EXPENSE, INCOME, SELF_TRANSFER, and INVESTMENT (Zerodha, Groww, ICCL, Kuvera, NPS) so SIPs never inflate spend.',
+    accent: 'bg-[#FAFFE1]',
+    badge: 'AMFI NAV',
+  },
+  {
+    tag: '05 · BYOK AI',
+    title: 'Zero-PII Monthly Money Audit',
+    desc: 'Bring your own Gemini API key to get 3 practical insights from anonymized 30-day totals—never raw SMS or account numbers.',
+    accent: 'bg-[#FFECF1]',
+    badge: 'Privacy',
+  },
+  {
+    tag: '06 · CHECK-IN',
+    title: 'Simple Monthly Bank Check-in',
+    desc: 'Compare your actual bank balance against tracked spend in seconds without drowning in accounting jargon.',
+    accent: 'bg-[#BFFFD8]',
+    badge: 'Clarity',
+  },
+];
 
-  const [openingInput, setOpeningInput] = useState('');
-  const [isSettingOpening, setIsSettingOpening] = useState(false);
-  const [quickAmount, setQuickAmount] = useState('');
-  const [quickTitle, setQuickTitle] = useState('');
-  const [quickType, setQuickType] = useState('expense');
-  const [quickImportance, setQuickImportance] = useState('essential');
-  const [recentTitles, setRecentTitles] = useState([]);
-  const [quickMessage, setQuickMessage] = useState({ text: '', type: '' });
+const PILLARS = [
+  {
+    num: '01',
+    title: 'Privacy by Architecture',
+    body: 'OTPs, collect requests, cashback promos, and personal chats are rejected on your phone before any network call. Raw alert text auto-expires in 7 days.',
+  },
+  {
+    num: '02',
+    title: '19.8 MB Lean Footprint',
+    body: 'Split-per-ABI arm64-v8a release builds with R8 shrinking and Play Services scanning keep the app fast and lightweight.',
+  },
+  {
+    num: '03',
+    title: '100% Open Source',
+    body: 'MIT licensed. Inspect every line of Kotlin, Flutter, and Next.js serverless code, or self-host your own instance on Vercel + MongoDB.',
+  },
+];
 
-  // Get current month representation (local time)
-  const now = new Date();
-  const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const currentMonthFormatted = formatDateMY(new Date());
+const FAQS = [
+  {
+    q: 'Which APK file should I download for my Android phone?',
+    a: 'Download app-arm64-v8a-release.apk (19.8 MB) for 95%+ of modern Android phones. Use app-armeabi-v7a-release.apk (17.4 MB) only for older 32-bit devices.',
+  },
+  {
+    q: 'Why does Kharch ask for Notification Access?',
+    a: 'That is how Kharch automatically captures UPI and bank alerts in the background—even when the app is closed—without needing bank logins or account aggregators.',
+  },
+  {
+    q: 'Android 13–15 says "Restricted setting" when enabling Auto-Track. How do I fix it?',
+    a: 'Open Kharch Settings → tap "Allow restricted settings" (opens App Info) → tap the top-right ⋮ menu → Allow restricted settings → then turn on Auto-Track UPI.',
+  },
+  {
+    q: 'Does Kharch read my OTPs or personal WhatsApp messages?',
+    a: 'No. Kharch runs an early negative-keyword guard on your device that immediately discards OTPs, verification codes, promos, failed payments, and non-financial chats.',
+  },
+  {
+    q: 'Is there a web app or is Kharch mobile-only?',
+    a: 'Kharch is now 100% Android-first (Flutter + native Kotlin). This website hosts the project info page and the serverless API backend used by the mobile app.',
+  },
+];
 
-  // Sync dashboard and load recently used titles on mount/activeSpace changes
-  useEffect(() => {
-    const initDashboardData = async () => {
-      if (activeSpace) {
-        // Force refresh of dashboard data
-        await refreshDashboard(activeSpace._id);
-        
-        // Fetch recent titles
-        const data = await apiFetch(`/api/titles/recent?spaceId=${activeSpace._id}`);
-        if (data && !data.error) {
-          setRecentTitles(data.slice(0, 5));
-        }
-      }
-    };
-    if (user && activeSpace) {
-      initDashboardData();
-    }
-  }, [activeSpace, user, apiFetch, refreshDashboard]);
-
-  // Set opening balance
-  const handleSetOpeningBalance = async (e) => {
-    e.preventDefault();
-    if (!openingInput || isOffline) return;
-    setIsSettingOpening(true);
-    const data = await apiFetch('/api/summaries/opening', {
-      method: 'POST',
-      body: JSON.stringify({
-        spaceId: activeSpace._id,
-        month: currentMonthStr,
-        amount: parseFloat(openingInput),
-      }),
-    });
-    if (data && !data.error) {
-      await refreshDashboard();
-      setOpeningInput('');
-    }
-    setIsSettingOpening(false);
-  };
-
-  // Submit quick transaction
-  const handleQuickAdd = async (e) => {
-    e.preventDefault();
-    if (!quickAmount || !quickTitle || isOffline) return;
-
-    setQuickMessage({ text: '', type: '' });
-    const data = await apiFetch('/api/transactions', {
-      method: 'POST',
-      body: JSON.stringify({
-        spaceId: activeSpace._id,
-        type: quickType,
-        amount: parseFloat(quickAmount),
-        title: quickTitle,
-        importance: quickType === 'expense' ? quickImportance : undefined,
-        date: new Date().toISOString(),
-      }),
-    });
-
-    if (data && !data.error) {
-      setQuickMessage({ text: 'Added successfully!', type: 'success' });
-      setQuickAmount('');
-      setQuickTitle('');
-      await refreshDashboard();
-      
-      // Update recent titles list
-      const updatedTitles = await apiFetch(`/api/titles/recent?spaceId=${activeSpace._id}`);
-      if (updatedTitles && !updatedTitles.error) {
-        setRecentTitles(updatedTitles.slice(0, 5));
-      }
-      
-      setTimeout(() => setQuickMessage({ text: '', type: '' }), 3000);
-    } else {
-      setQuickMessage({ text: data.error || 'Failed to add', type: 'error' });
-    }
-  };
-
-  if (!dashboardData) {
-    return (
-      <div className="flex flex-col gap-4 animate-pulse mt-4">
-        <div className="h-8 bg-slate-800 rounded-lg w-1/3"></div>
-        <div className="h-32 bg-slate-800 rounded-2xl"></div>
-        <div className="h-48 bg-slate-800 rounded-2xl"></div>
-      </div>
-    );
-  }
-
-  const {
-    openingBalance,
-    currentBalance,
-    monthEarned,
-    monthSpent,
-    monthInvestments,
-    monthSavings,
-    todaySpent,
-    todayImportance,
-    recentTransactions,
-    insight
-  } = dashboardData;
-
-  const essentialPct = todaySpent ? Math.round((todayImportance.essential / todaySpent) * 100) : 0;
-  const moderatePct = todaySpent ? Math.round((todayImportance.moderate / todaySpent) * 100) : 0;
-  const lowValuePct = todaySpent ? Math.round((todayImportance.low_value / todaySpent) * 100) : 0;
-
+export default function HomePage() {
   return (
-    <div className="flex flex-col gap-6 mt-2">
-      {/* Top Banner: Welcome Header */}
-      <div className="flex justify-between items-center">
-        <div>
-          <span className="text-xs text-slate-400 font-semibold tracking-wide uppercase">
-            {formatDateDMY(new Date())}
-          </span>
-          <h1 className="text-2xl font-extrabold font-display tracking-tight text-white mt-0.5">
-            Hey, {user?.name.split(' ')[0]} 👋
-          </h1>
-          <Link 
-            href="/spaces"
-            className="text-xs text-indigo-400 font-semibold flex items-center gap-1 mt-0.5 hover:text-indigo-300 transition-colors cursor-pointer"
-            title="Manage and switch spaces"
-          >
-            Space: <span className="underline">{activeSpace?.name || 'Personal Life'}</span> →
-          </Link>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Link 
-            href="/inbox"
-            className="p-2 bg-slate-900 border border-slate-800 hover:border-slate-700 active:scale-95 text-slate-400 hover:text-indigo-400 rounded-xl transition-all shadow cursor-pointer"
-            title="Inbox"
-          >
-            <Inbox className="w-4.5 h-4.5" />
-          </Link>
-          <Link 
-            href="/settings"
-            className="p-2 bg-slate-900 border border-slate-800 hover:border-slate-700 active:scale-95 text-slate-400 hover:text-indigo-400 rounded-xl transition-all shadow cursor-pointer"
-            title="Settings"
-          >
-            <Settings className="w-4.5 h-4.5" />
-          </Link>
-          <div className="w-10 h-10 rounded-full border border-slate-700/60 overflow-hidden shadow">
-            {user?.picture ? (
-              <img src={user.picture} alt="Profile" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full bg-indigo-600 flex items-center justify-center font-bold text-white">
-                {user?.name?.charAt(0) || 'U'}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Conditional Warning: Setup Opening balance if missing */}
-      {openingBalance === 0 && (
-        <div className="bg-gradient-to-br from-indigo-900/60 to-slate-900/90 border border-indigo-500/30 rounded-2xl p-5 backdrop-blur shadow-xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-4 opacity-10">
-            <Wallet className="w-16 h-16 text-indigo-400" />
-          </div>
-          <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-indigo-400 shrink-0" />
-            Set {currentMonthFormatted} Opening Balance
-          </h3>
-          <p className="text-xs text-slate-400 mt-1 max-w-[280px]">
-            To calculate your monthly reconciliation and cashflow, please enter your starting bank balance.
-          </p>
-          <form onSubmit={handleSetOpeningBalance} className="mt-4 flex gap-2">
-            <input
-              type="number"
-              value={openingInput}
-              onChange={(e) => setOpeningInput(e.target.value)}
-              placeholder="e.g. ₹25,000"
-              disabled={isSettingOpening || isOffline}
-              className="bg-slate-950/80 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs font-semibold text-white w-full outline-none transition-all"
-            />
-            <button
-              type="submit"
-              disabled={isSettingOpening || isOffline}
-              className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-1"
+    <div className="min-h-screen bg-[#F8F3E8] text-[#111111]">
+      {/* Floating Pill Navbar (two26.studio pattern) */}
+      <header className="sticky top-4 z-50 px-4">
+        <nav className="max-w-5xl mx-auto flex items-center justify-between bg-[#FFFBEF]/95 backdrop-blur-sm border-2 border-[#111111] rounded-full px-3 py-2 shadow-[0_4px_0_#111111]">
+          <div className="hidden sm:flex items-center gap-2">
+            <a
+              href="#features"
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold hover:bg-[#F5F0E5] transition-colors"
             >
-              Save
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Main Balance Display Card */}
-      <div className="bg-gradient-to-tr from-slate-900 via-slate-900 to-indigo-950/40 border border-slate-800/80 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
-        {/* Background visual elements */}
-        <div className="absolute -bottom-10 -right-10 w-32 h-32 bg-indigo-500/5 rounded-full blur-2xl pointer-events-none" />
-
-        <div className="flex justify-between items-center">
-          <span className="text-xs text-slate-400 font-semibold tracking-wider uppercase">Expected Current Balance</span>
-          <Wallet className="w-5 h-5 text-indigo-400" />
-        </div>
-        <div className="text-3xl font-black font-display tracking-tight text-white mt-1.5">
-          ₹{currentBalance.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-        </div>
-        
-        {/* Sub-categories row */}
-        <div className="grid grid-cols-2 gap-4 mt-6 pt-6 border-t border-slate-800/60">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-emerald-500/10 rounded-xl">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">Earned</span>
-              <span className="text-xs font-extrabold text-slate-200">
-                +₹{monthEarned.toLocaleString('en-IN')}
-              </span>
-            </div>
+              Features
+            </a>
+            <a
+              href="#pillars"
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold hover:bg-[#F5F0E5] transition-colors"
+            >
+              Privacy
+            </a>
+            <a
+              href="#faq"
+              className="px-3.5 py-1.5 rounded-full text-xs font-semibold hover:bg-[#F5F0E5] transition-colors"
+            >
+              FAQ
+            </a>
           </div>
-          
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-amber-500/10 rounded-xl">
-              <TrendingDown className="w-4 h-4 text-amber-400" />
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">Spent</span>
-              <span className="text-xs font-extrabold text-slate-200">
-                -₹{monthSpent.toLocaleString('en-IN')}
-              </span>
-            </div>
-          </div>
-        </div>
 
-        {/* Investments / Savings Footer row */}
-        {(monthInvestments > 0 || monthSavings > 0) && (
-          <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-slate-800/20 text-xs">
-            <div className="text-[10px] text-slate-400">
-              Invested: <span className="font-bold text-slate-200">₹{monthInvestments.toLocaleString('en-IN')}</span>
-            </div>
-            <div className="text-[10px] text-slate-400">
-              Emergency Savings: <span className="font-bold text-slate-200">₹{monthSavings.toLocaleString('en-IN')}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Today's Spending Overview & AI Insight Card */}
-      <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-5 shadow-lg backdrop-blur-sm">
-        <div className="flex justify-between items-center mb-3">
-          <h2 className="text-sm font-bold text-slate-300">Today's Spend Overview</h2>
-          <span className="text-xs font-extrabold text-indigo-400">
-            ₹{todaySpent.toLocaleString('en-IN')}
-          </span>
-        </div>
-
-        {/* Importance bar indicator */}
-        {todaySpent > 0 ? (
-          <div className="flex flex-col gap-3">
-            {/* Visual stacked bar */}
-            <div className="w-full h-3 bg-slate-850 rounded-full overflow-hidden flex">
-              <div style={{ width: `${essentialPct}%` }} className="bg-emerald-500" title="Essential" />
-              <div style={{ width: `${moderatePct}%` }} className="bg-indigo-500" title="Moderate" />
-              <div style={{ width: `${lowValuePct}%` }} className="bg-rose-500" title="Low Value" />
-            </div>
-            
-            {/* Legend label row */}
-            <div className="flex justify-between text-[9px] font-bold text-slate-400">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                Essential (₹{todayImportance.essential})
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                Moderate (₹{todayImportance.moderate})
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-rose-500" />
-                Low Value (₹{todayImportance.low_value})
-              </span>
-            </div>
-          </div>
-        ) : (
-          <p className="text-xs text-slate-500 italic py-1">No transactions recorded today.</p>
-        )}
-
-        {/* Dynamic Insight Banner */}
-        <div className="mt-4 p-3.5 bg-indigo-950/20 border border-indigo-900/30 rounded-2xl flex items-start gap-2.5">
-          <Sparkles className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 animate-pulse" />
-          <p className="text-[11px] font-medium text-indigo-200/90 leading-relaxed">
-            {insight}
-          </p>
-        </div>
-      </div>
-
-
-
-      {/* Recent Activity Card */}
-      <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-5 shadow-lg mb-4">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-sm font-bold text-slate-300 flex items-center gap-1.5">
-            <ArrowRightLeft className="w-4 h-4 text-indigo-400" />
-            Recent Activity
-          </h2>
-          <Link href="/analytics" className="text-xs font-semibold text-indigo-400 hover:underline">
-            View All
+          <Link href="/" className="flex items-center gap-2.5 px-2">
+            <span className="w-8 h-8 rounded-lg bg-[#D7F64A] border-2 border-[#111111] flex items-center justify-center font-bold text-base shadow-[0_2px_0_#111111]">
+              ₹
+            </span>
+            <span
+              className="font-bold text-lg tracking-tight"
+              style={{ fontFamily: '"Jost", sans-serif' }}
+            >
+              Kharch
+            </span>
           </Link>
-        </div>
 
-        <div className="flex flex-col gap-3">
-          {recentTransactions.length > 0 ? (
-            recentTransactions.map((tx) => (
-              <div 
-                key={tx._id} 
-                className="flex justify-between items-center p-3 bg-slate-950/40 border border-slate-850/60 rounded-2xl hover:bg-slate-950/80 transition-colors"
+          <div className="flex items-center gap-2">
+            <a
+              href="https://github.com/Vishi2006/Kharch"
+              target="_blank"
+              rel="noreferrer"
+              className="hidden sm:inline-flex px-3.5 py-1.5 rounded-full text-xs font-semibold border border-[#CAC6BC] hover:bg-[#F5F0E5] transition-colors"
+            >
+              GitHub
+            </a>
+            <a
+              href="/api/companion/download"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#D7F64A] text-[#111111] border-2 border-[#111111] shadow-[0_2px_0_#111111] active:translate-y-0.5 transition-transform"
+            >
+              Download APK
+            </a>
+          </div>
+        </nav>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 pt-14 pb-24 space-y-24">
+        {/* Hero Section */}
+        <section className="text-center space-y-6 pt-4">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FFECF1] border border-[#111111] text-xs font-semibold text-[#B01E6E]">
+            <span className="w-2 h-2 rounded-full bg-[#E9509B]" />
+            v3.0 Open-Source Android Release · 19.8 MB
+          </div>
+
+          <h1
+            className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.05] uppercase"
+            style={{ fontFamily: '"Jost", sans-serif' }}
+          >
+            Tracking Money,
+            <br />
+            <span className="inline-block bg-[#D7F64A] px-3 py-0.5 rounded-xl border-2 border-[#111111] shadow-[0_4px_0_#111111] mt-2">
+              Looking Good
+            </span>
+          </h1>
+
+          <p className="max-w-xl mx-auto text-base sm:text-lg text-[#615E56] font-medium">
+            A cute, futuristic, retro-arcade personal finance app for Android.
+            Auto-tracks UPI &amp; bank SMS alerts on-device with offline SQLite
+            sync and zero ads.
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <a
+              href="/api/companion/download"
+              className="px-6 py-3.5 rounded-2xl text-sm font-bold bg-[#D7F64A] text-[#111111] border-2 border-[#111111] shadow-[0_4px_0_#111111] hover:-translate-y-0.5 transition-transform"
+            >
+              Download Android APK (arm64)
+            </a>
+            <a
+              href="https://github.com/Vishi2006/Kharch/releases"
+              target="_blank"
+              rel="noreferrer"
+              className="px-6 py-3.5 rounded-2xl text-sm font-bold bg-[#FFFBEF] text-[#111111] border-2 border-[#111111] shadow-[0_4px_0_#111111] hover:-translate-y-0.5 transition-transform"
+            >
+              All Split APKs &amp; Checksums
+            </a>
+          </div>
+        </section>
+
+        {/* About / Manifesto Band */}
+        <section className="bg-[#FFFBEF] border-2 border-[#111111] rounded-3xl p-8 sm:p-12 shadow-[0_4px_0_#111111]">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#615E56] mb-3">
+            The Philosophy
+          </p>
+          <h2
+            className="text-2xl sm:text-3xl font-bold leading-snug"
+            style={{ fontFamily: '"Jost", sans-serif' }}
+          >
+            Built for everyday Indians who want to know where their money went
+            in 2 seconds—without bank logins, spreadsheets, or corporate fintech
+            clutter.
+          </h2>
+        </section>
+
+        {/* Selected Features / Capabilities Grid (two26.studio project-card pattern) */}
+        <section id="features" className="space-y-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#615E56]">
+                Selected Capabilities
+              </p>
+              <h2
+                className="text-3xl sm:text-4xl font-bold"
+                style={{ fontFamily: '"Jost", sans-serif' }}
               >
-                <div className="flex items-center gap-3">
-                  {/* Visual bullet representing type / importance color */}
-                  <span className={`w-2.5 h-2.5 rounded-full ${
-                    tx.type === 'income' 
-                      ? 'bg-emerald-400' 
-                      : tx.type === 'investment'
-                      ? 'bg-sky-400'
-                      : tx.type === 'savings'
-                      ? 'bg-purple-400'
-                      : tx.importance === 'essential'
-                      ? 'bg-emerald-500'
-                      : tx.importance === 'moderate'
-                      ? 'bg-indigo-500'
-                      : 'bg-rose-500'
-                  }`} />
-                  <div>
-                    <div className="text-xs font-bold text-slate-200">
-                      {tx.titleId?.displayName || 'Transaction'}
-                    </div>
-                    <div className="text-[10px] text-slate-500 font-semibold mt-0.5">
-                      {formatDateDMY(tx.date)}
-                      {tx.note && ` • ${tx.note.substring(0, 15)}...`}
-                    </div>
+                Everything Inside v3.0
+              </h2>
+            </div>
+            <span className="text-xs font-semibold text-[#615E56]">
+              Flutter + Native Kotlin + Next.js API
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {PROJECT_CARDS.map((card) => (
+              <article
+                key={card.title}
+                className="bg-[#FFFBEF] border border-[#E7E2D7] rounded-2xl p-6 flex flex-col justify-between gap-4 hover:border-[#111111] transition-colors"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span
+                      className="text-xs font-semibold text-[#615E56]"
+                      style={{ fontFamily: '"Source Code Pro", monospace' }}
+                    >
+                      {card.tag}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-[#111111] ${card.accent}`}
+                    >
+                      {card.badge}
+                    </span>
                   </div>
+                  <h3
+                    className="text-xl font-bold"
+                    style={{ fontFamily: '"Jost", sans-serif' }}
+                  >
+                    {card.title}
+                  </h3>
+                  <p className="text-sm text-[#615E56] leading-relaxed">
+                    {card.desc}
+                  </p>
                 </div>
-                
-                <span className={`text-xs font-black ${
-                  tx.type === 'income' 
-                    ? 'text-emerald-400' 
-                    : tx.type === 'expense' 
-                    ? 'text-rose-400' 
-                    : 'text-slate-300'
-                }`}>
-                  {tx.type === 'income' ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* This Is Our Thing (3-Pillar Section) */}
+        <section id="pillars" className="space-y-8">
+          <h2
+            className="text-3xl sm:text-4xl font-bold uppercase"
+            style={{ fontFamily: '"Jost", sans-serif' }}
+          >
+            This Is Our Thing
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {PILLARS.map((item) => (
+              <div
+                key={item.num}
+                className="bg-[#FFFBEF] border-2 border-[#111111] rounded-2xl p-6 shadow-[0_4px_0_#111111] space-y-3"
+              >
+                <span
+                  className="inline-block px-2.5 py-0.5 rounded-lg bg-[#39C98A] border border-[#111111] text-xs font-bold"
+                  style={{ fontFamily: '"Source Code Pro", monospace' }}
+                >
+                  {item.num}
                 </span>
+                <h3
+                  className="text-lg font-bold"
+                  style={{ fontFamily: '"Jost", sans-serif' }}
+                >
+                  {item.title}
+                </h3>
+                <p className="text-sm text-[#615E56] leading-relaxed">
+                  {item.body}
+                </p>
               </div>
-            ))
-          ) : (
-            <p className="text-xs text-slate-500 italic py-4 text-center">No transaction logs recorded.</p>
-          )}
-        </div>
-      </div>
+            ))}
+          </div>
+        </section>
+
+        {/* FAQ Accordion */}
+        <section id="faq" className="space-y-6">
+          <h2
+            className="text-3xl sm:text-4xl font-bold uppercase"
+            style={{ fontFamily: '"Jost", sans-serif' }}
+          >
+            Things You Might Ask
+          </h2>
+          <div className="space-y-3">
+            {FAQS.map((faq) => (
+              <details
+                key={faq.q}
+                className="group bg-[#FFFBEF] border border-[#E7E2D7] rounded-2xl p-5 open:border-[#111111]"
+              >
+                <summary className="cursor-pointer list-none flex items-center justify-between font-bold text-base">
+                  <span>{faq.q}</span>
+                  <span className="ml-4 text-lg font-bold text-[#E9509B] group-open:rotate-45 transition-transform">
+                    +
+                  </span>
+                </summary>
+                <p className="pt-3 text-sm text-[#615E56] leading-relaxed">
+                  {faq.a}
+                </p>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        {/* Footer (two26.studio closing pattern) */}
+        <footer className="bg-[#111111] text-[#FFFBEF] rounded-3xl p-8 sm:p-12 space-y-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="space-y-2">
+              <h2
+                className="text-2xl sm:text-4xl font-bold"
+                style={{ fontFamily: '"Jost", sans-serif' }}
+              >
+                Okay, that&apos;s enough scrolling.
+              </h2>
+              <p className="text-sm text-[#CAC6BC]">
+                Grab the 19.8 MB Android APK or inspect the source on GitHub.
+              </p>
+            </div>
+            <a
+              href="/api/companion/download"
+              className="shrink-0 inline-flex items-center justify-center px-6 py-3.5 rounded-2xl text-sm font-bold bg-[#D7F64A] text-[#111111] border-2 border-[#FFFBEF]"
+            >
+              Download Kharch v3.0
+            </a>
+          </div>
+
+          <div className="pt-6 border-t border-[#2A2D34] flex flex-wrap items-center justify-between gap-4 text-xs text-[#CAC6BC]">
+            <span>Kharch · MIT License · Handmade for Android</span>
+            <div className="flex items-center gap-5">
+              <a
+                href="https://github.com/Vishi2006/Kharch"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[#D7F64A]"
+              >
+                GitHub
+              </a>
+              <a
+                href="https://github.com/Vishi2006/Kharch/blob/main/PRIVACY.md"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[#D7F64A]"
+              >
+                Privacy
+              </a>
+              <a
+                href="/api/health"
+                className="hover:text-[#D7F64A]"
+              >
+                API Health
+              </a>
+            </div>
+          </div>
+        </footer>
+      </main>
     </div>
   );
 }
