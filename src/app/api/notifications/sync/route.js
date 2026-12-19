@@ -85,7 +85,7 @@ export async function POST(request) {
       status: 'UNMATCHED',
     });
 
-    const { autoMergedCount } = await processNotificationBatch(auth.user._id, savedEvents);
+    const { autoMergedCount, autoLoggedCount } = await processNotificationBatch(auth.user._id, savedEvents);
 
     return NextResponse.json({
       success: true,
@@ -93,6 +93,7 @@ export async function POST(request) {
       upsertedCount: result.upsertedCount,
       matchedCount: result.matchedCount,
       autoMergedCount,
+      autoLoggedCount,
     });
   } catch (error) {
     console.error('Error syncing notification events:', error);

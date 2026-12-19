@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -7,7 +8,7 @@ import '../services/api_service.dart';
 import '../services/native_bridge.dart';
 import '../services/sync_engine.dart';
 
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final ApiService _api = ApiService.instance;
 
   // Google OAuth Client IDs (Supporting Web App Client ID & fallback)
@@ -31,10 +32,18 @@ class AppState extends ChangeNotifier {
   bool _isAnalyticsLoading = false;
   List<Map<String, dynamic>> _titles = [];
 
-  // Background permission states
+  // Background permission & pipeline states
   bool _isNotificationListenerGranted = false;
+  bool _isSmsPermissionGranted = false;
+  bool _isNotificationPermissionGranted = false;
   bool _isBatteryOptimizationIgnored = false;
+  Map<String, dynamic> _pipelineStatus = {};
+  List<Map<String, dynamic>> _localNotifications = [];
   ThemeMode _themeMode = ThemeMode.system;
+  Timer? _foregroundSyncTimer;
+  bool _lifecycleObserverAttached = false;
+  bool _isAutoLogging = false;
+  int _autoLogWatermarkMs = 0;
 
   bool get isInitialized => _isInitialized;
   bool get isLoading => _isLoading;
@@ -49,8 +58,93 @@ class AppState extends ChangeNotifier {
   bool get isAnalyticsLoading => _isAnalyticsLoading;
   List<Map<String, dynamic>> get titles => _titles;
   bool get isNotificationListenerGranted => _isNotificationListenerGranted;
+  bool get isSmsPermissionGranted => _isSmsPermissionGranted;
+  bool get isNotificationPermissionGranted => _isNotificationPermissionGranted;
   bool get isBatteryOptimizationIgnored => _isBatteryOptimizationIgnored;
+  Map<String, dynamic> get pipelineStatus => _pipelineStatus;
+  List<Map<String, dynamic>> get localNotifications => _localNotifications;
   ThemeMode get themeMode => _themeMode;
+
+  @override
+  void dispose() {
+    _foregroundSyncTimer?.cancel();
+    if (_lifecycleObserverAttached) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      checkNativePermissions();
+      syncNativeEventsToLocalCache();
+      if (isAuthenticated) {
+        SyncEngine.instance.flushOutbox();
+        NativeBridge.flushPendingNotifications();
+        refreshDashboard();
+        refreshInbox();
+        fetchAnalytics();
+        _refreshAfterBackgroundSync();
+      }
+      _startForegroundSync();
+    } else {
+      _foregroundSyncTimer?.cancel();
+      _foregroundSyncTimer = null;
+    }
+  }
+
+  Future<void> _refreshAfterBackgroundSync() async {
+    await Future.delayed(const Duration(milliseconds: 1800));
+    if (!isAuthenticated) return;
+    await refreshDashboard();
+    await refreshInbox();
+    await fetchAnalytics();
+  }
+
+  /// Pulls server-side auto-logged/dismissed notification keys and removes the
+  /// matching on-device pending rows so auto-detected transactions never linger
+  /// in Inbox or local cache.
+  Future<void> syncServerHandledNotifications() async {
+    if (_api.token == null || _api.token!.isEmpty) return;
+    if (_localNotifications.isEmpty) return;
+    final res = await _api.get('/api/notifications?limit=100');
+    if (res['error'] != null) return;
+    final events = res['events'];
+    if (events is! List) return;
+
+    bool changed = false;
+    for (final raw in events) {
+      if (raw is! Map) continue;
+      final key = raw['idempotencyKey']?.toString() ?? '';
+      final status = raw['status']?.toString().toUpperCase() ?? '';
+      if (key.isEmpty) continue;
+      if (status == 'LINKED') {
+        final n = await LocalDb.instance.markNotificationConverted(key);
+        if (n > 0) {
+          await NativeBridge.removePendingEvent(key);
+          changed = true;
+        }
+      } else if (status == 'DISMISSED') {
+        final n = await LocalDb.instance.markNotificationDismissed(key);
+        if (n > 0) {
+          await NativeBridge.removePendingEvent(key);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      await syncNativeEventsToLocalCache();
+    }
+  }
+
+  void _startForegroundSync() {
+    _foregroundSyncTimer?.cancel();
+    _foregroundSyncTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => syncNativeEventsToLocalCache(),
+    );
+  }
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
@@ -63,12 +157,27 @@ class AppState extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    await _api.init();
-    await LocalDb.instance.database;
-    SyncEngine.instance.flushOutbox();
-    await checkNativePermissions();
+    if (!_lifecycleObserverAttached) {
+      WidgetsBinding.instance.addObserver(this);
+      _lifecycleObserverAttached = true;
+    }
 
     final prefs = await SharedPreferences.getInstance();
+    final savedWatermark = prefs.getInt('kharch_auto_log_watermark_ms');
+    if (savedWatermark == null || savedWatermark <= 0) {
+      _autoLogWatermarkMs = DateTime.now().millisecondsSinceEpoch;
+      await prefs.setInt('kharch_auto_log_watermark_ms', _autoLogWatermarkMs);
+    } else {
+      _autoLogWatermarkMs = savedWatermark;
+    }
+
+    await _api.init();
+    await LocalDb.instance.database;
+    await syncNativeEventsToLocalCache();
+    SyncEngine.instance.flushOutbox();
+    await checkNativePermissions();
+    _startForegroundSync();
+
     final savedTheme = prefs.getString('theme_mode');
     if (savedTheme != null) {
       _themeMode = ThemeMode.values.firstWhere(
@@ -94,20 +203,299 @@ class AppState extends ChangeNotifier {
 
   Future<void> checkNativePermissions() async {
     _isNotificationListenerGranted = await NativeBridge.isNotificationListenerGranted();
+    _isSmsPermissionGranted = await NativeBridge.isSmsPermissionGranted();
+    _isNotificationPermissionGranted = await NativeBridge.isNotificationPermissionGranted();
     _isBatteryOptimizationIgnored = await NativeBridge.isBatteryOptimizationIgnored();
+    _pipelineStatus = await NativeBridge.getPipelineDebugStatus();
     notifyListeners();
+  }
+
+  void _removeInboxItemByKey(String key) {
+    if (_inboxData == null || key.isEmpty) return;
+    bool matches(dynamic x) {
+      if (x is! Map) return false;
+      return x['idempotencyKey']?.toString() == key ||
+          x['_id']?.toString() == key ||
+          x['notificationId']?.toString() == key;
+    }
+
+    if (_inboxData!['unmatchedEvents'] is List) {
+      (_inboxData!['unmatchedEvents'] as List).removeWhere(matches);
+    }
+    if (_inboxData!['mediumMatches'] is List) {
+      (_inboxData!['mediumMatches'] as List).removeWhere(
+        (m) => m is Map && (matches(m['event']) || matches(m['suggestedAttempt'])),
+      );
+    }
+    if (_inboxData!['unknownAttempts'] is List) {
+      (_inboxData!['unknownAttempts'] as List).removeWhere(matches);
+    }
+    final mm = (_inboxData!['mediumMatches'] as List?)?.length ?? 0;
+    final ue = (_inboxData!['unmatchedEvents'] as List?)?.length ?? 0;
+    final ua = (_inboxData!['unknownAttempts'] as List?)?.length ?? 0;
+    _inboxData!['unreadCount'] = mm + ue + ua;
+    notifyListeners();
+  }
+
+  Future<void> _markLocalNotificationHandled(
+    String? idempotencyKey, {
+    required bool converted,
+  }) async {
+    final key = idempotencyKey?.trim() ?? '';
+    if (key.isEmpty) return;
+    await NativeBridge.removePendingEvent(key);
+    if (converted) {
+      await LocalDb.instance.markNotificationConverted(key);
+    } else {
+      await LocalDb.instance.markNotificationDismissed(key);
+    }
+    _removeInboxItemByKey(key);
+    await syncNativeEventsToLocalCache();
+  }
+
+  Future<void> requestAutoTrackPermissions() async {
+    await NativeBridge.requestAutoTrackPermissions();
+    await checkNativePermissions();
+    await syncNativeEventsToLocalCache();
   }
 
   Future<void> openNotificationSettings() async {
     await NativeBridge.openNotificationSettings();
     await Future.delayed(const Duration(seconds: 1));
     await checkNativePermissions();
+    await syncNativeEventsToLocalCache();
   }
 
   Future<void> requestBatteryOptimization() async {
     await NativeBridge.requestBatteryOptimization();
     await Future.delayed(const Duration(seconds: 1));
     await checkNativePermissions();
+  }
+
+  /// Pulls on-device captured payment events from the native listener/SMS
+  /// pipeline and persists them into the SQLite cache. Works fully offline.
+  Future<void> syncNativeEventsToLocalCache() async {
+    try {
+      final events = await NativeBridge.getLocalEvents();
+      if (events.isNotEmpty) {
+        await LocalDb.instance.upsertNotificationEvents(events);
+      }
+      await _autoLogLocalNotifications();
+      final cached = await LocalDb.instance.getCachedNotifications(limit: 100);
+      final unchanged = cached.length == _localNotifications.length &&
+          (cached.isEmpty ||
+              cached.first['idempotencyKey'] ==
+                  _localNotifications.first['idempotencyKey']);
+      if (!unchanged) {
+        _localNotifications = cached;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep previously cached notifications if native bridge is unavailable.
+    }
+  }
+
+  String _autoTitleForNotification(Map<String, dynamic> n) {
+    final cp = (n['counterparty'] ?? '').toString().trim();
+    final text = '$cp ${n['rawText'] ?? ''}'.toLowerCase();
+    final isCredit = (n['type'] ?? '').toString().toUpperCase() == 'CREDIT' ||
+        (n['txnKind'] ?? '').toString().toUpperCase() == 'INCOME';
+    final kind = (n['txnKind'] ?? '').toString().toUpperCase();
+
+    final rules = <List<Object>>[
+      [RegExp(r'swiggy|zomato|blinkit|zepto|instamart|dominos|pizza|restaurant|food|cafe|chai|tea|bakery'), 'Food'],
+      [RegExp(r'bigbasket|dmart|grocery|groceries|reliance fresh|supermarket'), 'Groceries'],
+      [RegExp(r'uber|ola|rapido|metro|bus|train|irctc|flight|petrol|fuel|diesel|fastag|toll'), 'Transportation'],
+      [RegExp(r'amazon|flipkart|myntra|ajio|meesho|shopping|mall'), 'Shopping'],
+      [RegExp(r'rent|landlord'), 'Rent'],
+      [RegExp(r'electricity|water bill|gas bill|broadband|wifi|recharge|bill|bescom|jio|airtel|vodafone|bsnl'), 'Bills'],
+      [RegExp(r'netflix|spotify|prime video|hotstar|youtube|subscription'), 'Subscriptions'],
+      [RegExp(r'pharmacy|medical|hospital|clinic|doctor|medicine|apollo|pharmeasy'), 'Healthcare'],
+      [RegExp(r'groww|zerodha|mutual fund|\bsip\b|nps|ppf|kuvera|indmoney|upstox'), 'Mutual Funds'],
+    ];
+
+    for (final rule in rules) {
+      if ((rule[0] as RegExp).hasMatch(text)) return rule[1] as String;
+    }
+    if (isCredit) {
+      if (RegExp(r'salary|payroll|stipend').hasMatch(text)) return 'Salary';
+      return cp.isNotEmpty && cp.toLowerCase() != 'unknown counterparty' ? cp : 'Income';
+    }
+    if (kind == 'INVESTMENT') return 'Investments';
+    if (cp.isNotEmpty && cp.toLowerCase() != 'unknown counterparty') return cp;
+    return (n['sourceApp'] ?? '').toString().startsWith('sms:')
+        ? 'Bank Transaction'
+        : 'UPI Payment';
+  }
+
+  String _autoImportanceForNotification(Map<String, dynamic> n) {
+    final text = '${n['counterparty'] ?? ''} ${n['rawText'] ?? ''}'.toLowerCase();
+    if (RegExp(r'rent|electricity|water bill|gas bill|bill|grocery|groceries|fuel|petrol|medical|hospital|pharmacy|health').hasMatch(text)) {
+      return 'essential';
+    }
+    if (RegExp(r'netflix|spotify|prime video|hotstar|subscription|game|movie|chai|snack').hasMatch(text)) {
+      return 'low_value';
+    }
+    return 'moderate';
+  }
+
+  /// Auto-detects captured payment notifications/SMS and logs them as normal
+  /// transactions immediately (online or offline via outbox). No Inbox step.
+  Future<void> _autoLogLocalNotifications() async {
+    if (_isAutoLogging) return;
+    if (_activeSpace == null || _api.token == null || _api.token!.isEmpty) return;
+    if (_autoLogWatermarkMs <= 0) return;
+
+    _isAutoLogging = true;
+    try {
+      final pending = await LocalDb.instance.getCachedNotifications(limit: 100);
+      if (pending.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+
+      Map<String, dynamic>? qrMeta;
+      final qrRaw = prefs.getString('kharch_pending_qr_payment');
+      if (qrRaw != null && qrRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(qrRaw);
+          if (decoded is Map) qrMeta = Map<String, dynamic>.from(decoded);
+        } catch (_) {}
+      }
+
+      for (final n in pending) {
+        final key = n['idempotencyKey']?.toString() ?? '';
+        if (key.isEmpty) continue;
+        final dateMs = (n['dateMs'] as num?)?.toInt() ?? 0;
+        if (dateMs < _autoLogWatermarkMs) continue;
+
+        final amount = (n['amount'] as num?)?.toDouble() ?? 0.0;
+        if (amount <= 0) continue;
+
+        final rawType = (n['type'] ?? 'DEBIT').toString().toUpperCase();
+        final kind = (n['txnKind'] ?? '').toString().toUpperCase();
+        final txType = (rawType == 'CREDIT' || kind == 'INCOME')
+            ? 'income'
+            : (kind == 'INVESTMENT' ? 'investment' : 'expense');
+
+        final duplicate = await LocalDb.instance.hasRecentTransaction(
+          amount: amount,
+          type: txType,
+          dateMs: dateMs,
+          windowMs: 90000,
+        );
+
+        if (!duplicate) {
+          Map<String, dynamic>? meta;
+          if (qrMeta != null) {
+            final metaAmount = (qrMeta['amount'] as num?)?.toDouble() ?? 0.0;
+            final createdAt = (qrMeta['createdAtMs'] as num?)?.toInt() ?? 0;
+            final withinTime = createdAt > 0 &&
+                dateMs >= createdAt - 5 * 60 * 1000 &&
+                dateMs <= createdAt + 30 * 60 * 1000;
+            if ((metaAmount - amount).abs() < 0.01 && withinTime) {
+              meta = qrMeta;
+            }
+          }
+
+          final title = (meta?['title']?.toString().isNotEmpty == true)
+              ? meta!['title'].toString()
+              : _autoTitleForNotification(n);
+          final importance = meta?['importance']?.toString().isNotEmpty == true
+              ? meta!['importance'].toString()
+              : _autoImportanceForNotification(n);
+          final cp = (n['counterparty'] ?? '').toString();
+          final noteParts = <String>[
+            if (meta?['note']?.toString().trim().isNotEmpty == true)
+              meta!['note'].toString().trim(),
+            if (cp.isNotEmpty && cp.toLowerCase() != 'unknown counterparty') cp,
+            'Auto-detected',
+          ];
+
+          await addTransaction(
+            amount: amount,
+            title: title,
+            type: txType,
+            importance: txType == 'expense' ? importance : null,
+            date: DateTime.fromMillisecondsSinceEpoch(dateMs).toIso8601String(),
+            note: noteParts.join(' • '),
+          );
+
+          if (meta != null) {
+            await prefs.remove('kharch_pending_qr_payment');
+            qrMeta = null;
+          }
+        }
+
+        await NativeBridge.removePendingEvent(key);
+        await LocalDb.instance.markNotificationConverted(key);
+        _removeInboxItemByKey(key);
+      }
+    } catch (_) {
+      // Never block UI on auto-log failure; remaining captures stay in Inbox.
+    } finally {
+      _isAutoLogging = false;
+    }
+  }
+
+  Future<bool> convertLocalNotificationToTransaction({
+    required String idempotencyKey,
+    required String title,
+    required String importance,
+    String? category,
+    String? note,
+  }) async {
+    Map<String, dynamic>? item;
+    for (final n in _localNotifications) {
+      if (n['idempotencyKey']?.toString() == idempotencyKey) {
+        item = n;
+        break;
+      }
+    }
+    if (item == null) return false;
+
+    final isCredit = item['type']?.toString().toUpperCase() == 'CREDIT';
+    final amount = (item['amount'] as num?)?.toDouble() ?? 0.0;
+    if (amount <= 0) return false;
+
+    final dateMs = item['dateMs'] is int ? item['dateMs'] as int : null;
+    final ok = await addTransaction(
+      amount: amount,
+      title: title,
+      type: isCredit ? 'income' : 'expense',
+      importance: isCredit ? null : importance,
+      date: dateMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(dateMs).toIso8601String()
+          : null,
+      note: (note != null && note.trim().isNotEmpty) ? note.trim() : item['rawText']?.toString(),
+    );
+    if (ok) {
+      await _markLocalNotificationHandled(idempotencyKey, converted: true);
+      // If this event already reached the server, mark it handled there too so it
+      // never reappears as a duplicate inbox item after the next refresh.
+      if (_api.token != null) {
+        try {
+          await _api.post('/api/inbox/dismiss', {
+            'id': idempotencyKey,
+            'itemId': idempotencyKey,
+          });
+          await refreshInbox();
+        } catch (_) {}
+      }
+    }
+    return ok;
+  }
+
+  Future<bool> dismissLocalNotification(String idempotencyKey) async {
+    await _markLocalNotificationHandled(idempotencyKey, converted: false);
+    if (_api.token != null) {
+      try {
+        await _api.post('/api/inbox/dismiss', {
+          'id': idempotencyKey,
+          'itemId': idempotencyKey,
+        });
+        await refreshInbox();
+      } catch (_) {}
+    }
+    return true;
   }
 
   /// Trigger Native / Web Google Sign-In with automatic client ID and fallback resolution
@@ -235,6 +623,7 @@ class AppState extends ChangeNotifier {
     }
 
     if (_activeSpace != null) {
+      await syncNativeEventsToLocalCache();
       await refreshDashboard();
       await refreshInbox();
       await fetchAnalytics();
@@ -386,8 +775,56 @@ class AppState extends ChangeNotifier {
   Future<void> refreshInbox() async {
     final res = await _api.get('/api/inbox');
     if (res['error'] == null) {
+      // Clean any server-side inbox copy of notifications that were already
+      // auto-logged/handled locally (works even with older backend versions).
+      try {
+        final handled = await LocalDb.instance.getHandledNotificationKeys();
+        if (handled.isNotEmpty) {
+          final idsToDismiss = <String>[];
+
+          if (res['unmatchedEvents'] is List) {
+            final kept = <dynamic>[];
+            for (final ev in res['unmatchedEvents'] as List) {
+              final key = (ev is Map) ? ev['idempotencyKey']?.toString() : null;
+              if (key != null && handled.contains(key)) {
+                final id = (ev['_id'] ?? ev['notificationId'])?.toString();
+                if (id != null && id.isNotEmpty) idsToDismiss.add(id);
+              } else {
+                kept.add(ev);
+              }
+            }
+            res['unmatchedEvents'] = kept;
+          }
+
+          if (res['mediumMatches'] is List) {
+            final kept = <dynamic>[];
+            for (final match in res['mediumMatches'] as List) {
+              final ev = (match is Map) ? match['event'] : null;
+              final key = (ev is Map) ? ev['idempotencyKey']?.toString() : null;
+              if (key != null && handled.contains(key)) {
+                final id = (ev['_id'] ?? ev['notificationId'])?.toString();
+                if (id != null && id.isNotEmpty) idsToDismiss.add(id);
+              } else {
+                kept.add(match);
+              }
+            }
+            res['mediumMatches'] = kept;
+          }
+
+          final mm = (res['mediumMatches'] as List?)?.length ?? 0;
+          final ue = (res['unmatchedEvents'] as List?)?.length ?? 0;
+          final ua = (res['unknownAttempts'] as List?)?.length ?? 0;
+          res['unreadCount'] = mm + ue + ua;
+
+          for (final id in idsToDismiss) {
+            await _api.post('/api/inbox/dismiss', {'id': id, 'itemId': id});
+          }
+        }
+      } catch (_) {}
+
       _inboxData = res;
       notifyListeners();
+      await syncServerHandledNotifications();
     }
   }
 
@@ -397,6 +834,7 @@ class AppState extends ChangeNotifier {
     required String title,
     required String importance,
     String? note,
+    String? idempotencyKey,
   }) async {
     if (_activeSpace == null) return false;
 
@@ -427,6 +865,7 @@ class AppState extends ChangeNotifier {
     });
 
     if (res['error'] == null) {
+      await _markLocalNotificationHandled(idempotencyKey, converted: true);
       await refreshInbox();
       await refreshDashboard();
       await fetchAnalytics();
@@ -442,6 +881,7 @@ class AppState extends ChangeNotifier {
     required String importance,
     String? category,
     String? note,
+    String? idempotencyKey,
   }) async {
     if (_activeSpace == null) return false;
 
@@ -477,6 +917,7 @@ class AppState extends ChangeNotifier {
     });
 
     if (res['error'] == null) {
+      await _markLocalNotificationHandled(idempotencyKey, converted: true);
       await refreshInbox();
       await refreshDashboard();
       await fetchAnalytics();
@@ -485,7 +926,11 @@ class AppState extends ChangeNotifier {
     return false;
   }
 
-  Future<bool> dismissInboxItem(String itemId, String itemType) async {
+  Future<bool> dismissInboxItem(
+    String itemId,
+    String itemType, {
+    String? idempotencyKey,
+  }) async {
     // 1. Optimistically remove from inbox data in memory so UI reflects immediately
     if (_inboxData != null) {
       if (_inboxData!['unknownAttempts'] is List) {
@@ -521,6 +966,9 @@ class AppState extends ChangeNotifier {
       'itemType': (itemType == 'attempt' || itemType == 'payment_attempt') ? 'payment_attempt' : 'notification',
     });
 
+    if (res['error'] == null) {
+      await _markLocalNotificationHandled(idempotencyKey, converted: false);
+    }
     await refreshInbox();
     return res['error'] == null;
   }

@@ -21,29 +21,35 @@ class SyncEngine {
         final payload = jsonDecode(row['payloadJson'] as String) as Map<String, dynamic>;
 
         try {
+          late Map<String, dynamic> res;
           switch (eventType) {
             case 'ADD_TXN':
-              await ApiService.instance.post('/api/transactions', payload);
+              res = await ApiService.instance.post('/api/transactions', payload);
               break;
             case 'UPDATE_TXN':
               final id = payload['id'];
-              await ApiService.instance.patch('/api/transactions/$id', payload);
+              res = await ApiService.instance.patch('/api/transactions/$id', payload);
               break;
             case 'DELETE_TXN':
               final id = payload['id'];
-              await ApiService.instance.delete('/api/transactions/$id');
+              res = await ApiService.instance.delete('/api/transactions/$id');
               break;
             case 'CONVERT_INBOX':
-              await ApiService.instance.post('/api/inbox/convert', payload);
+              res = await ApiService.instance.post('/api/inbox/convert', payload);
               break;
             case 'DISMISS_INBOX':
-              await ApiService.instance.post('/api/inbox/dismiss', payload);
+              res = await ApiService.instance.post('/api/inbox/dismiss', payload);
               break;
             case 'PAYMENT_ATTEMPT':
-              await ApiService.instance.post('/api/payment-attempts', payload);
+              res = await ApiService.instance.post('/api/payment-attempts', payload);
               break;
             default:
+              res = {'success': true};
               break;
+          }
+          // Never drop an off-line mutation: only remove from outbox on real success.
+          if (res['error'] != null) {
+            throw StateError(res['error'].toString());
           }
           await LocalDb.instance.markOutboxDone(eventId);
           synced++;

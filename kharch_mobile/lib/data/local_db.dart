@@ -20,7 +20,7 @@ class LocalDb {
 
     final db = await openDatabase(
       fullPath,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE transactions_cache (
@@ -68,11 +68,38 @@ class LocalDb {
             status TEXT NOT NULL DEFAULT 'PENDING'
           )
         ''');
+
+        await _createNotificationsTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createNotificationsTable(db);
+        }
       },
     );
 
     await pruneOldTransactions(db);
     return db;
+  }
+
+  Future<void> _createNotificationsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS notifications_cache (
+        idempotencyKey TEXT PRIMARY KEY,
+        amount REAL NOT NULL,
+        type TEXT NOT NULL DEFAULT 'DEBIT',
+        txnKind TEXT NOT NULL DEFAULT 'EXPENSE',
+        counterparty TEXT,
+        referenceId TEXT,
+        sourceApp TEXT,
+        rawText TEXT,
+        dateMs INTEGER NOT NULL,
+        parseStatus TEXT,
+        createdAtMs INTEGER NOT NULL,
+        isDismissed INTEGER NOT NULL DEFAULT 0,
+        isConverted INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
   }
 
   /// Keep a 90-day sliding window in local SQLite cache
@@ -85,6 +112,132 @@ class LocalDb {
       'transactions_cache',
       where: 'dateMs < ?',
       whereArgs: [cutoffMs],
+    );
+    await db.delete(
+      'notifications_cache',
+      where: 'dateMs < ?',
+      whereArgs: [cutoffMs],
+    );
+  }
+
+  /// Persist notification/SMS captures pulled from the native Android pipeline.
+  /// Existing rows are preserved (ignore) so user dismiss/convert flags survive
+  /// every re-sync of the native local history.
+  Future<void> upsertNotificationEvents(List<Map<String, dynamic>> events) async {
+    if (events.isEmpty) return;
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final batch = db.batch();
+
+    for (final ev in events) {
+      final key = (ev['idempotencyKey'] ?? ev['id'] ?? '').toString();
+      if (key.isEmpty) continue;
+
+      final rawTs = ev['timestamp'] ?? ev['dateMs'] ?? ev['date'];
+      int dateMs;
+      if (rawTs is int) {
+        dateMs = rawTs;
+      } else if (rawTs is num) {
+        dateMs = rawTs.toInt();
+      } else {
+        dateMs = DateTime.tryParse(rawTs?.toString() ?? '')?.millisecondsSinceEpoch ?? now;
+      }
+
+      batch.insert(
+        'notifications_cache',
+        {
+          'idempotencyKey': key,
+          'amount': (ev['amount'] as num?)?.toDouble() ?? 0.0,
+          'type': (ev['type'] ?? 'DEBIT').toString(),
+          'txnKind': (ev['txnKind'] ?? 'EXPENSE').toString(),
+          'counterparty': (ev['counterparty'] ?? 'Unknown Counterparty').toString(),
+          'referenceId': ev['referenceId']?.toString(),
+          'sourceApp': (ev['sourceApp'] ?? '').toString(),
+          'rawText': (ev['rawText'] ?? '').toString(),
+          'dateMs': dateMs,
+          'parseStatus': (ev['parseStatus'] ?? 'parsed').toString(),
+          'createdAtMs': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+
+    await batch.commit(noResult: true);
+  }
+
+  Future<List<Map<String, dynamic>>> getCachedNotifications({int limit = 100}) async {
+    final db = await database;
+    final rows = await db.query(
+      'notifications_cache',
+      where: 'isDismissed = 0 AND isConverted = 0',
+      orderBy: 'dateMs DESC',
+      limit: limit,
+    );
+    return rows.map((r) {
+      final key = r['idempotencyKey'] as String;
+      return <String, dynamic>{
+        'idempotencyKey': key,
+        '_id': key,
+        'notificationId': key,
+        'amount': r['amount'],
+        'type': r['type'],
+        'txnKind': r['txnKind'],
+        'counterparty': r['counterparty'],
+        'referenceId': r['referenceId'],
+        'sourceApp': r['sourceApp'],
+        'rawText': r['rawText'],
+        'timestamp': r['dateMs'],
+        'dateMs': r['dateMs'],
+        'parseStatus': r['parseStatus'],
+        'isLocal': true,
+      };
+    }).toList();
+  }
+
+  Future<bool> hasRecentTransaction({
+    required double amount,
+    required String type,
+    required int dateMs,
+    int windowMs = 90000,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'transactions_cache',
+      columns: ['id'],
+      where: 'ABS(amount - ?) < 0.01 AND type = ? AND dateMs >= ? AND dateMs <= ?',
+      whereArgs: [amount, type, dateMs - windowMs, dateMs + windowMs],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<Set<String>> getHandledNotificationKeys() async {
+    final db = await database;
+    final rows = await db.query(
+      'notifications_cache',
+      columns: ['idempotencyKey'],
+      where: 'isConverted = 1 OR isDismissed = 1',
+    );
+    return rows.map((r) => (r['idempotencyKey'] ?? '').toString()).where((k) => k.isNotEmpty).toSet();
+  }
+
+  Future<int> markNotificationDismissed(String idempotencyKey) async {
+    final db = await database;
+    return db.update(
+      'notifications_cache',
+      {'isDismissed': 1},
+      where: 'idempotencyKey = ? AND isDismissed = 0',
+      whereArgs: [idempotencyKey],
+    );
+  }
+
+  Future<int> markNotificationConverted(String idempotencyKey) async {
+    final db = await database;
+    return db.update(
+      'notifications_cache',
+      {'isConverted': 1},
+      where: 'idempotencyKey = ? AND isConverted = 0',
+      whereArgs: [idempotencyKey],
     );
   }
 

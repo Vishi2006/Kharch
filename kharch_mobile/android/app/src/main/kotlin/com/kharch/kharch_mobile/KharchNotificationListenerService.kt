@@ -1,14 +1,16 @@
 package com.kharch.kharch_mobile
 
+import android.Manifest
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import org.json.JSONObject
-import java.security.MessageDigest
+import androidx.core.content.ContextCompat
 
 class KharchNotificationListenerService : NotificationListenerService() {
 
@@ -24,36 +26,62 @@ class KharchNotificationListenerService : NotificationListenerService() {
         const val KEY_SERVICE_CONNECTED_AT = "service_connected_at"
         const val KEY_LAST_NOTIFICATION_SEEN_AT = "last_notification_seen_at"
         const val KEY_LAST_CAPTURED_PACKAGE = "last_captured_package"
+        const val KEY_LAST_CAPTURE_AT = "last_capture_at"
         const val KEY_LAST_SYNC_STATUS = "last_sync_status"
         const val KEY_LAST_SYNC_TIMESTAMP = "last_sync_timestamp"
         const val KEY_PENDING_QUEUE_COUNT = "pending_queue_count"
+        const val KEY_LOCAL_EVENTS_COUNT = "local_events_count"
+        const val KEY_LAST_SMS_SEEN_AT = "last_sms_seen_at"
+        const val KEY_LAST_SMS_SENDER = "last_sms_sender"
 
-        // Allowlisted UPI, banking & payment bank applications
+        // Allowlisted UPI, banking, wallet & payment bank applications
         private val PAYMENT_ALLOWLIST = setOf(
+            // UPI / wallets / fintech
             "com.phonepe.app",
             "com.google.android.apps.nbu.paisa.user",
             "net.one97.paytm",
             "in.org.npci.upiapp",
-            "com.dreamplug.androidapp",
+            "com.dreamplug.androidapp",              // CRED
+            "com.dreamplug.android.cards",
+            "money.super.app",                       // Super.money
+            "money.jupiter",                         // Jupiter
+            "com.epifi.paisa",                       // Fi
+            "com.fampay.in",                         // FamPay
+            "com.navi.app",                          // Navi
+            "com.naviapp",
+            "com.mobikwik_new",                      // MobiKwik
+            "com.freecharge.android",                // Freecharge
+            "com.samsung.android.spay",              // Samsung Pay
+            "com.whatsapp",                          // Bank alerts over WhatsApp
+            "in.amazon.mShop.android.shopping",      // Amazon Pay
+            // Banks
             "com.sbi.upi",
-            "com.sbi.lotusintouch",
-            "com.csam.icici.bank.imobile",
+            "com.sbi.lotusintouch",                  // SBI YONO
+            "com.sbi.cardapp",
             "com.hdfcbank.android",
-            "com.myairtelapp",
-            "com.jio.myjio",
-            "com.msf.kbank.mobile",
+            "com.hdfcbank.android.now",              // HDFC Now
+            "com.hdfcbank.payzapp",                  // PayZapp
+            "com.csam.icici.bank.imobile",           // ICICI iMobile
+            "com.icicibank.pockets",                 // ICICI Pockets
             "com.axis.mobile",
+            "com.axis.bank.mobile",
+            "com.msf.kbank.mobile",                  // Kotak
             "com.bankofbaroda.mconnect",
+            "com.bankofbaroda.upi",
             "com.canarabank.mobility",
             "com.indusind.mobile",
             "in.co.yesbank",
-            "indwin.c3.shareapp",
-            "money.jupiter",
-            "com.epifi.paisa",
-            "com.fampay.in",
-            "in.amazon.mShop.android.shopping",
-            "com.whatsapp",
-            "com.naviapp"
+            "com.idfcfirstbank.optimus",             // IDFC FIRST
+            "com.fedmobile.fedmobile",               // Federal Bank
+            "com.rblbank.mobilebanking",
+            "com.pnb.mobilebanking",
+            "com.unionbankofindia.mobilebanking",
+            "com.dbs.dbstw",
+            "com.hsbc.hsbcindia",
+            "com.scb.scmobile",
+            "com.citi.citimobile",
+            "com.aubanking",
+            "com.bandhanbank.mobilebanking"
         )
 
         // Allowlisted SMS & messaging applications (require banking keyword + amount)
@@ -63,66 +91,44 @@ class KharchNotificationListenerService : NotificationListenerService() {
             "com.android.mms",
             "com.truecaller",
             "com.microsoft.android.smsorganizer",
-            "org.thoughtcrime.securesms"
-        )
-
-        private val AMOUNT_PATTERN = Regex(
-            """(?:(?:rs\.?|inr|₹)[\s\u00A0]*([0-9]+(?:,[0-9]+)*(?:\.[0-9]{1,2})?))|(?:([0-9]+(?:,[0-9]+)*(?:\.[0-9]{1,2})?)[\s\u00A0]*(?:rs\.?|inr|₹))""",
-            RegexOption.IGNORE_CASE
-        )
-        private val BANK_KEYWORD_PATTERN = Regex(
-            """(?:debited|credited|a/c|acct|account|upi|bank|vpa|imps|neft|rtgs|spent|paid|withdrawn|deposited|refunded|txn|transaction)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val IGNORE_PATTERN = Regex(
-            """\b(otp|one time password|verification code|has requested|requesting|collect request|cashback|offer|win|reward|declined|failed|unsuccessful|insufficient|available balance|avail bal|e-statement|due on|reminder)\b""",
-            RegexOption.IGNORE_CASE
-        )
-        private val DEBIT_PATTERN = Regex(
-            """(?:paid|debited|sent|spent|transferred to|withdrawn|dr\.?|vpa)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val CREDIT_PATTERN = Regex(
-            """(?:received|credited|refunded|deposited|cr\.?)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val COUNTERPARTY_PATTERN = Regex(
-            """(?:to|from|at)\s+([A-Za-z0-9\s&.-]{3,30})""",
-            RegexOption.IGNORE_CASE
-        )
-        private val INVESTMENT_PATTERN = Regex(
-            """(?:iccl|indian clearing corp|bse star|nse clearing|zerodha|coin by zerodha|groww|kuvera|indmoney|paytm money|upstox|angel one|mfcentral|cams|kfintech|\bsip\b|mutual fund|\bnps\b|\bppf\b)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val SELF_TRANSFER_PATTERN = Regex(
-            """(?:self transfer|own account)""",
-            RegexOption.IGNORE_CASE
+            "org.thoughtcrime.securesms",
+            "com.oneplus.mms",
+            "com.coloros.mms",
+            "com.miui.sms",
+            "com.vivo.mms",
+            "com.transsion.sms"
         )
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_SERVICE_CONNECTED, true)
-            .putLong(KEY_SERVICE_CONNECTED_AT, System.currentTimeMillis())
-            .apply()
         Log.d(TAG, "NotificationListenerService connected")
-        NotificationSyncWorker.enqueueFlush(applicationContext)
+        CaptureEventReceiver.send(applicationContext, CaptureEventReceiver.ACTION_LISTENER_CONNECTED)
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_SERVICE_CONNECTED, false)
-            .apply()
         Log.w(TAG, "NotificationListenerService disconnected; requesting rebind")
+        CaptureEventReceiver.send(applicationContext, CaptureEventReceiver.ACTION_LISTENER_DISCONNECTED)
         try {
             requestRebind(ComponentName(this, KharchNotificationListenerService::class.java))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to requestRebind: ${e.message}")
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        try {
+            requestRebind(ComponentName(this, KharchNotificationListenerService::class.java))
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        try {
+            requestRebind(ComponentName(this, KharchNotificationListenerService::class.java))
+        } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -133,103 +139,91 @@ class KharchNotificationListenerService : NotificationListenerService() {
         if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val pkgName = sbn.packageName
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val isEnabled = prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true)
-        if (!isEnabled) return
 
         val isPaymentApp = PAYMENT_ALLOWLIST.contains(pkgName)
         val isSmsApp = SMS_ALLOWLIST.contains(pkgName)
-        if (!isPaymentApp && !isSmsApp) return
+        val isKnownApp = isPaymentApp || isSmsApp
 
-        prefs.edit()
-            .putLong(KEY_LAST_NOTIFICATION_SEEN_AT, System.currentTimeMillis())
-            .putString(KEY_LAST_CAPTURED_PACKAGE, pkgName)
-            .apply()
+        // Avoid double-capturing the same bank SMS: when RECEIVE_SMS is granted,
+        // SmsTransactionReceiver handles SMS directly and more reliably.
+        if (isSmsApp && ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECEIVE_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        CaptureEventReceiver.send(
+            applicationContext,
+            CaptureEventReceiver.ACTION_NOTIFICATION_SEEN,
+            pkg = pkgName
+        )
 
         val extras = sbn.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
+        val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString() ?: ""
         val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.mapNotNull { it?.toString()?.trim() }
             ?.filter { it.isNotEmpty() }
             ?: emptyList()
 
-        val messagingStyle = NotificationCompat.MessagingStyle
-            .extractMessagingStyleFromNotification(sbn.notification)
+        val messagingStyle = try {
+            NotificationCompat.MessagingStyle
+                .extractMessagingStyleFromNotification(sbn.notification)
+        } catch (_: Exception) {
+            null
+        }
         val latestMessageText = messagingStyle?.messages?.lastOrNull()?.text?.toString() ?: ""
 
-        val parts = ArrayList<String>()
-        if (title.isNotBlank()) parts.add(title.trim())
-        val primaryBody = bigText.ifEmpty { text }.trim()
-        if (primaryBody.isNotBlank()) parts.add(primaryBody)
-        if (latestMessageText.isNotBlank()) parts.add(latestMessageText.trim())
-        if (subText.isNotBlank()) parts.add(subText.trim())
-        parts.addAll(textLines)
+        val bodyParts = ArrayList<String>()
+        if (bigText.isNotBlank()) bodyParts.add(bigText.trim())
+        if (text.isNotBlank()) bodyParts.add(text.trim())
+        if (latestMessageText.isNotBlank()) bodyParts.add(latestMessageText.trim())
+        if (subText.isNotBlank()) bodyParts.add(subText.trim())
+        if (summaryText.isNotBlank()) bodyParts.add(summaryText.trim())
+        bodyParts.addAll(textLines)
 
-        val combined = parts.distinct().joinToString(" ").trim()
-        if (combined.isEmpty()) return
+        val body = bodyParts
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" ")
+            .trim()
+        val displayTitle = title.ifBlank { bigTitle }.trim()
 
-        // Early negative-keyword filter (OTP, requests, promos, balance alerts, failures)
-        if (IGNORE_PATTERN.containsMatchIn(combined)) {
+        if (displayTitle.isEmpty() && body.isEmpty()) return
+
+        // Unknown package: capture only if the alert clearly uses a financial rail
+        // (UPI/bank/card/debited/paid-to etc.). This covers every installed payment
+        // or bank app without hardcoding its package name.
+        if (!isKnownApp && !TransactionParser.matchesFinancialRail("$displayTitle $body")) {
+            return
+        }
+
+        val event = TransactionParser.buildEvent(
+            sourceApp = pkgName,
+            title = displayTitle,
+            body = body,
+            timestamp = sbn.postTime,
+            requireBankKeyword = isSmsApp
+        )
+
+        if (event == null) {
             Log.d(TAG, "Ignored non-transaction notification from $pkgName")
             return
         }
 
-        if (isSmsApp && !BANK_KEYWORD_PATTERN.containsMatchIn(combined)) {
-            return // Ignore regular non-financial SMS/chat messages
-        }
-
-        val amtMatch = AMOUNT_PATTERN.find(combined) ?: return
-        val rawAmountStr = (amtMatch.groups[1]?.value ?: amtMatch.groups[2]?.value)
-            ?.replace(",", "")
-            ?: return
-        val amount = rawAmountStr.toDoubleOrNull() ?: return
-
-        var type = "DEBIT"
-        if (CREDIT_PATTERN.containsMatchIn(combined) && !DEBIT_PATTERN.containsMatchIn(combined)) {
-            type = "CREDIT"
-        }
-
-        val txnKind = when {
-            INVESTMENT_PATTERN.containsMatchIn(combined) -> "INVESTMENT"
-            SELF_TRANSFER_PATTERN.containsMatchIn(combined) -> "SELF_TRANSFER"
-            type == "CREDIT" -> "INCOME"
-            else -> "EXPENSE"
-        }
-
-        var counterparty = "Unknown Counterparty"
-        val cpMatch = COUNTERPARTY_PATTERN.find(combined)
-        if (cpMatch != null) {
-            counterparty = cpMatch.groups[1]?.value?.trim() ?: counterparty
-        }
-
-        val postTime = sbn.postTime
-        val roundedMinute = postTime / 60000
-        val rawKey = "${roundedMinute}_${amount}_${pkgName}_$combined"
-        val idempotencyKey = hashSha256(rawKey)
-
-        Log.d(TAG, "Captured payment notification: $amount ($type) from $pkgName, key: $idempotencyKey")
-
-        val item = JSONObject().apply {
-            put("amount", amount)
-            put("type", type)
-            put("txnKind", txnKind)
-            put("counterparty", counterparty)
-            put("timestamp", postTime)
-            put("sourceApp", pkgName)
-            put("rawText", combined)
-            put("idempotencyKey", idempotencyKey)
-            put("parseStatus", "parsed")
-        }
-
-        // Persist into local queue first & enqueue WorkManager sync
-        NotificationSyncWorker.enqueueEvent(applicationContext, item)
-    }
-
-    private fun hashSha256(input: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        Log.d(TAG, "Captured payment notification from $pkgName: ${event.optDouble("amount")}")
+        CaptureEventReceiver.send(
+            applicationContext,
+            CaptureEventReceiver.ACTION_CAPTURE_EVENT,
+            pkg = pkgName,
+            eventJson = event.toString()
+        )
     }
 }

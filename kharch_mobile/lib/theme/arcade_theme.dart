@@ -13,6 +13,9 @@ class ArcadeTheme {
   static const Color arcadeViolet = Color(0xFF8B6CE8);
   static const Color deepViolet = Color(0xFF6D4CC9);
   static const Color neonCyan = Color(0xFF3AB8C8);
+  static const Color arcadeLavender = Color(0xFFC084FC);
+  static const Color pinkPastel = Color(0xFFFFD9E8);
+  static const Color limeHighlight = Color(0xFFFEF9C3);
 
   // Warm Cream & Soft Cream Surfaces
   static const Color lightCanvas = Color(0xFFF8F3E8); // warm-cream (Level 0)
@@ -131,10 +134,47 @@ class ArcadeTheme {
           foregroundColor: pureBlack,
           elevation: 0,
           scrolledUnderElevation: 0,
+          titleTextStyle: screenTitle,
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: punchPink,
+            textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+          ),
+        ),
+        progressIndicatorTheme: const ProgressIndicatorThemeData(
+          color: punchPink,
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? pureBlack
+                : slateMuted,
+          ),
+          trackColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? acidYellow
+                : lightBorderVariant,
+          ),
+          trackOutlineColor: const WidgetStatePropertyAll(pureBlack),
         ),
       );
 
   static ThemeData get darkTheme => lightTheme;
+
+  static const TextStyle screenTitle = TextStyle(
+    color: pureBlack,
+    fontWeight: FontWeight.w900,
+    fontSize: 18,
+    letterSpacing: 0.8,
+  );
+
+  static const TextStyle sectionTitle = TextStyle(
+    color: pureBlack,
+    fontWeight: FontWeight.w900,
+    fontSize: 13,
+    letterSpacing: 0.6,
+  );
 
   static TextStyle get arcadeTitle => const TextStyle(
         fontWeight: FontWeight.w700,

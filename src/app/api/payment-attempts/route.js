@@ -73,11 +73,30 @@ export async function POST(request) {
       { new: true, upsert: true }
     );
 
+    let finalAttempt = attempt;
     if (!linkedTransactionId) {
       await tryMatchOpenEvents(auth.user._id, amount);
+      finalAttempt = await PaymentAttempt.findOne({ paymentAttemptId, userId: auth.user._id }) || attempt;
+      if (finalAttempt && !finalAttempt.linkedTransactionId) {
+        const baseTime = new Date(finalAttempt.initiatedAt || Date.now()).getTime();
+        const recentTx = await Transaction.findOne({
+          userId: auth.user._id,
+          amount: finalAttempt.amount,
+          type: finalAttempt.type || 'expense',
+          date: {
+            $gte: new Date(baseTime - 5 * 60 * 1000),
+            $lte: new Date(baseTime + 10 * 60 * 1000),
+          },
+        }).sort({ createdAt: 1 });
+        if (recentTx) {
+          finalAttempt.status = 'SUCCESS';
+          finalAttempt.linkedTransactionId = recentTx._id;
+          await finalAttempt.save();
+        }
+      }
     }
 
-    return NextResponse.json(attempt);
+    return NextResponse.json(finalAttempt);
   } catch (error) {
     console.error('Error saving payment attempt:', error);
     return NextResponse.json({ message: 'Server error' }, { status: 500 });

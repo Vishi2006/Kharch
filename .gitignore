@@ -11,3 +11,6 @@ kharch_mobile/.dart_tool/
 kharch_mobile/android/key.properties
 build/
 .next/
+
+*.apk
+*.aab

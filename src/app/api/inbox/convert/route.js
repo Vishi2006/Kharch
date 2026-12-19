@@ -59,6 +59,7 @@ export async function POST(request) {
         $or: [
           ...objectIdCheck,
           { notificationId: id },
+          { idempotencyKey: id },
         ],
         userId: auth.user._id,
       });

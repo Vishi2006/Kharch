@@ -104,7 +104,10 @@ class _ArcadeButtonState extends State<ArcadeButton> {
                   Text(
                     widget.loadingText,
                     style: TextStyle(
-                      color: widget.textColor ?? Colors.white,
+                      color: widget.textColor ??
+                          (widget.backgroundColor == null
+                              ? ArcadeTheme.pureBlack
+                              : ArcadeTheme.pureWhite),
                       fontWeight: FontWeight.w600,
                       fontSize: widget.fontSize,
                       letterSpacing: 0.2,
@@ -119,7 +122,10 @@ class _ArcadeButtonState extends State<ArcadeButton> {
                   if (widget.icon != null) ...[
                     Icon(
                       widget.icon,
-                      color: widget.textColor ?? Colors.white,
+                      color: widget.textColor ??
+                          (widget.backgroundColor == null
+                              ? ArcadeTheme.pureBlack
+                              : ArcadeTheme.pureWhite),
                       size: 20,
                     ),
                     const SizedBox(width: 8),
@@ -127,7 +133,10 @@ class _ArcadeButtonState extends State<ArcadeButton> {
                   Text(
                     widget.text,
                     style: TextStyle(
-                      color: widget.textColor ?? Colors.white,
+                      color: widget.textColor ??
+                          (widget.backgroundColor == null
+                              ? ArcadeTheme.pureBlack
+                              : ArcadeTheme.pureWhite),
                       fontWeight: FontWeight.w600,
                       fontSize: widget.fontSize,
                       letterSpacing: 0.2,

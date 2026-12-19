@@ -26,51 +26,91 @@ class NotificationSyncWorker(
         private const val TAG = "KharchSyncWorker"
         private const val QUEUE_PREFS_NAME = "KharchPendingEvents"
         private const val KEY_PENDING_EVENTS = "pending_events"
+        private const val LOCAL_PREFS_NAME = "KharchLocalEvents"
+        private const val KEY_LOCAL_EVENTS = "local_events"
         private const val MAX_QUEUE_SIZE = 100
+        private const val MAX_LOCAL_EVENTS = 200
         private const val UNIQUE_WORK_NAME = "kharch_notification_sync"
         private val queueLock = Any()
 
+        /**
+         * Persists every captured payment event to TWO places:
+         *  1. pending_events -> durable queue retried to the server by WorkManager
+         *  2. local_events   -> on-device history read by Flutter into SQLite cache
+         *                       even when offline or before server sync succeeds
+         */
         fun enqueueEvent(context: Context, eventJson: JSONObject) {
             synchronized(queueLock) {
-                val queuePrefs = context.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
-                val raw = queuePrefs.getString(KEY_PENDING_EVENTS, "[]") ?: "[]"
-                val array = try {
-                    JSONArray(raw)
-                } catch (_: Exception) {
-                    JSONArray()
-                }
-
                 val newKey = eventJson.optString("idempotencyKey", "")
-                val updated = JSONArray()
-                for (i in 0 until array.length()) {
-                    val existing = array.optJSONObject(i) ?: continue
-                    if (newKey.isNotEmpty() && existing.optString("idempotencyKey", "") == newKey) {
-                        // Deduplicate by idempotencyKey
-                        continue
-                    }
-                    updated.put(existing)
-                }
-                updated.put(eventJson)
+                val queuePrefs = context.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
+                val pending = parseArray(queuePrefs.getString(KEY_PENDING_EVENTS, "[]"))
+                val updatedPending = appendDeduped(pending, eventJson, newKey, MAX_QUEUE_SIZE)
+                queuePrefs.edit().putString(KEY_PENDING_EVENTS, updatedPending.toString()).apply()
 
-                // Cap at MAX_QUEUE_SIZE (keep newest)
-                val capped = JSONArray()
-                val startIdx = maxOf(0, updated.length() - MAX_QUEUE_SIZE)
-                for (i in startIdx until updated.length()) {
-                    capped.put(updated.getJSONObject(i))
-                }
-
-                queuePrefs.edit().putString(KEY_PENDING_EVENTS, capped.toString()).apply()
+                val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+                val local = parseArray(localPrefs.getString(KEY_LOCAL_EVENTS, "[]"))
+                val updatedLocal = appendDeduped(local, eventJson, newKey, MAX_LOCAL_EVENTS)
+                localPrefs.edit().putString(KEY_LOCAL_EVENTS, updatedLocal.toString()).apply()
 
                 val nativePrefs = context.getSharedPreferences(
                     KharchNotificationListenerService.PREFS_NAME,
                     Context.MODE_PRIVATE
                 )
                 nativePrefs.edit()
-                    .putInt(KharchNotificationListenerService.KEY_PENDING_QUEUE_COUNT, capped.length())
+                    .putInt(KharchNotificationListenerService.KEY_PENDING_QUEUE_COUNT, updatedPending.length())
+                    .putInt(KharchNotificationListenerService.KEY_LOCAL_EVENTS_COUNT, updatedLocal.length())
+                    .putLong(KharchNotificationListenerService.KEY_LAST_CAPTURE_AT, System.currentTimeMillis())
                     .apply()
             }
 
             enqueueFlush(context)
+        }
+
+        private fun parseArray(raw: String?): JSONArray {
+            return try {
+                JSONArray(raw ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+        }
+
+        private fun appendDeduped(
+            existing: JSONArray,
+            eventJson: JSONObject,
+            newKey: String,
+            maxSize: Int
+        ): JSONArray {
+            val updated = JSONArray()
+            for (i in 0 until existing.length()) {
+                val obj = existing.optJSONObject(i) ?: continue
+                if (newKey.isNotEmpty() && obj.optString("idempotencyKey", "") == newKey) {
+                    continue
+                }
+                updated.put(obj)
+            }
+            updated.put(eventJson)
+
+            val capped = JSONArray()
+            val startIdx = maxOf(0, updated.length() - maxSize)
+            for (i in startIdx until updated.length()) {
+                capped.put(updated.getJSONObject(i))
+            }
+            return capped
+        }
+
+        /** Full on-device captured event history as a JSON string for Flutter. */
+        fun getLocalEventsJson(context: Context): String {
+            synchronized(queueLock) {
+                val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+                return localPrefs.getString(KEY_LOCAL_EVENTS, "[]") ?: "[]"
+            }
+        }
+
+        fun getLocalEventCount(context: Context): Int {
+            synchronized(queueLock) {
+                val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+                return parseArray(localPrefs.getString(KEY_LOCAL_EVENTS, "[]")).length()
+            }
         }
 
         fun enqueueFlush(context: Context) {
@@ -93,12 +133,31 @@ class NotificationSyncWorker(
         fun getPendingCount(context: Context): Int {
             synchronized(queueLock) {
                 val queuePrefs = context.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
-                val raw = queuePrefs.getString(KEY_PENDING_EVENTS, "[]") ?: "[]"
-                return try {
-                    JSONArray(raw).length()
-                } catch (_: Exception) {
-                    0
+                return parseArray(queuePrefs.getString(KEY_PENDING_EVENTS, "[]")).length()
+            }
+        }
+
+        /** Drop one already-handled event from the upload queue (local history is kept). */
+        fun removePendingEvent(context: Context, idempotencyKey: String) {
+            if (idempotencyKey.isBlank()) return
+            synchronized(queueLock) {
+                val queuePrefs = context.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
+                val current = parseArray(queuePrefs.getString(KEY_PENDING_EVENTS, "[]"))
+                val remaining = JSONArray()
+                for (i in 0 until current.length()) {
+                    val obj = current.optJSONObject(i) ?: continue
+                    if (obj.optString("idempotencyKey", "") == idempotencyKey) continue
+                    remaining.put(obj)
                 }
+                queuePrefs.edit().putString(KEY_PENDING_EVENTS, remaining.toString()).apply()
+
+                val nativePrefs = context.getSharedPreferences(
+                    KharchNotificationListenerService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                )
+                nativePrefs.edit()
+                    .putInt(KharchNotificationListenerService.KEY_PENDING_QUEUE_COUNT, remaining.length())
+                    .apply()
             }
         }
     }
@@ -115,22 +174,19 @@ class NotificationSyncWorker(
         ) ?: "https://kharch2026.vercel.app"
 
         if (token.isNullOrBlank()) {
-            Log.w(TAG, "No auth_token available yet; retrying later")
+            // Events stay safely in the local queue + local history. The app
+            // triggers a flush as soon as the user signs in / token is saved.
+            Log.w(TAG, "No auth_token available yet; keeping events locally")
             nativePrefs.edit()
                 .putString(KharchNotificationListenerService.KEY_LAST_SYNC_STATUS, "NO_AUTH_TOKEN")
                 .apply()
-            return Result.retry()
+            return Result.success()
         }
 
         val eventsToSend: JSONArray
         synchronized(queueLock) {
             val queuePrefs = applicationContext.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = queuePrefs.getString(KEY_PENDING_EVENTS, "[]") ?: "[]"
-            eventsToSend = try {
-                JSONArray(raw)
-            } catch (_: Exception) {
-                JSONArray()
-            }
+            eventsToSend = parseArray(queuePrefs.getString(KEY_PENDING_EVENTS, "[]"))
         }
 
         if (eventsToSend.length() == 0) {
@@ -211,12 +267,7 @@ class NotificationSyncWorker(
     private fun removeSyncedKeys(syncedKeys: Set<String>) {
         synchronized(queueLock) {
             val queuePrefs = applicationContext.getSharedPreferences(QUEUE_PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = queuePrefs.getString(KEY_PENDING_EVENTS, "[]") ?: "[]"
-            val current = try {
-                JSONArray(raw)
-            } catch (_: Exception) {
-                JSONArray()
-            }
+            val current = parseArray(queuePrefs.getString(KEY_PENDING_EVENTS, "[]"))
 
             val remaining = JSONArray()
             for (i in 0 until current.length()) {

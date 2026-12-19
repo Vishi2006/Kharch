@@ -82,12 +82,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               children: [
                 const Text(
                   'ANALYTICS & TRENDS',
-                  style: TextStyle(
-                    color: ArcadeTheme.pureBlack,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
-                    letterSpacing: 0.8,
-                  ),
+                  style: ArcadeTheme.screenTitle,
                 ),
                 Text(
                   activeSpace?['name'] ?? 'Personal Life',
@@ -521,7 +516,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       // 6. Wasteful / Low-Value Watch (Pink Pastel Card)
                       if (wasteful.isNotEmpty) ...[
                         ArcadeCard(
-                          fillColor: const Color(0xFFFFD9E8),
+                          fillColor: ArcadeTheme.pinkPastel,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [

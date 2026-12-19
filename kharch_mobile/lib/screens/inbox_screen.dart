@@ -35,6 +35,8 @@ class _InboxScreenState extends State<InboxScreen> {
   void initState() {
     super.initState();
     widget.appState.fetchTitles();
+    widget.appState.syncNativeEventsToLocalCache();
+    widget.appState.refreshInbox();
   }
 
   List<Map<String, dynamic>> _getAllCategories() {
@@ -70,6 +72,7 @@ class _InboxScreenState extends State<InboxScreen> {
       title: title,
       importance: importance,
       note: note,
+      idempotencyKey: match['event']?['idempotencyKey']?.toString(),
     );
 
     if (mounted) {
@@ -106,14 +109,25 @@ class _InboxScreenState extends State<InboxScreen> {
     HapticFeedback.lightImpact();
     setState(() => _actioningKey = 'convert_$mongoId');
 
-    final success = await widget.appState.convertInboxItem(
-      itemId: itemId.isNotEmpty ? itemId : mongoId,
-      itemType: item['counterparty'] != null ? 'notification' : 'attempt',
-      title: title,
-      category: category,
-      importance: importance,
-      note: note,
-    );
+    final isLocal = item['_local'] == true;
+    final success = isLocal
+        ? await widget.appState.convertLocalNotificationToTransaction(
+            idempotencyKey:
+                (item['idempotencyKey'] ?? itemId).toString(),
+            title: title,
+            importance: importance,
+            category: category,
+            note: note,
+          )
+        : await widget.appState.convertInboxItem(
+            itemId: itemId.isNotEmpty ? itemId : mongoId,
+            itemType: item['counterparty'] != null ? 'notification' : 'attempt',
+            title: title,
+            category: category,
+            importance: importance,
+            note: note,
+            idempotencyKey: item['idempotencyKey']?.toString(),
+          );
 
     if (mounted) {
       setState(() => _actioningKey = null);
@@ -529,10 +543,21 @@ class _InboxScreenState extends State<InboxScreen> {
     );
   }
 
-  void _handleDismiss(String itemId, String itemType) async {
+  void _handleDismiss(
+    String itemId,
+    String itemType, {
+    bool isLocal = false,
+    String? idempotencyKey,
+  }) async {
     HapticFeedback.lightImpact();
     setState(() => _actioningKey = 'dismiss_$itemId');
-    final success = await widget.appState.dismissInboxItem(itemId, itemType);
+    final success = isLocal
+        ? await widget.appState.dismissLocalNotification(itemId)
+        : await widget.appState.dismissInboxItem(
+            itemId,
+            itemType,
+            idempotencyKey: idempotencyKey,
+          );
     if (mounted) {
       setState(() => _actioningKey = null);
       if (success) {
@@ -565,7 +590,33 @@ class _InboxScreenState extends State<InboxScreen> {
         final unmatchedEvents = (inbox?['unmatchedEvents'] as List?) ?? [];
         final unknownAttempts = (inbox?['unknownAttempts'] as List?) ?? [];
 
-        final allUnmatched = [...unmatchedEvents, ...unknownAttempts];
+        final localNotifications = widget.appState.localNotifications;
+        final serverKeys = <String>{};
+        for (final ev in unmatchedEvents) {
+          final key = ev['idempotencyKey']?.toString();
+          if (key != null && key.isNotEmpty) serverKeys.add(key);
+          final id = (ev['_id'] ?? ev['notificationId'])?.toString();
+          if (id != null && id.isNotEmpty) serverKeys.add(id);
+        }
+        for (final match in mediumMatches) {
+          final ev = match['event'];
+          if (ev is Map) {
+            final key = ev['idempotencyKey']?.toString();
+            if (key != null && key.isNotEmpty) serverKeys.add(key);
+          }
+        }
+        final localOnly = localNotifications
+            .where((n) {
+              final key = n['idempotencyKey']?.toString() ?? '';
+              return key.isEmpty || !serverKeys.contains(key);
+            })
+            .map((n) => <String, dynamic>{
+                  ...n,
+                  '_local': true,
+                  '_id': n['idempotencyKey'] ?? n['_id'],
+                })
+            .toList();
+        final allUnmatched = [...unmatchedEvents, ...unknownAttempts, ...localOnly];
 
         return Scaffold(
           backgroundColor: ArcadeTheme.canvas(context),
@@ -579,15 +630,7 @@ class _InboxScreenState extends State<InboxScreen> {
                     icon: const Icon(Icons.arrow_back_rounded, color: ArcadeTheme.pureBlack),
                     onPressed: () => Navigator.pop(context),
                   ),
-        title: const Text(
-          'INBOX',
-          style: TextStyle(
-            color: ArcadeTheme.pureBlack,
-            fontWeight: FontWeight.w900,
-            fontSize: 18,
-            letterSpacing: 0.8,
-          ),
-        ),
+        title: const Text('INBOX', style: ArcadeTheme.screenTitle),
       ),
       body: SafeArea(
         child: Column(
@@ -607,16 +650,21 @@ class _InboxScreenState extends State<InboxScreen> {
                               ? ArcadeTheme.acidYellow
                               : ArcadeTheme.cardWhite,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: ArcadeTheme.pureBlack, width: 2),
-                          boxShadow: ArcadeTheme.neoShadow(offset: const Offset(2, 2)),
+                          border: Border.all(
+                            color: _activeTab == 'matches'
+                                ? ArcadeTheme.pureBlack
+                                : ArcadeTheme.lightBorderSubtle,
+                            width: _activeTab == 'matches' ? 2 : 1,
+                          ),
+                          boxShadow: _activeTab == 'matches'
+                              ? ArcadeTheme.neoShadow(offset: const Offset(2, 2))
+                              : null,
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           'POSSIBLE MATCHES (${mediumMatches.length})',
                           style: TextStyle(
-                            color: _activeTab == 'matches'
-                                ? ArcadeTheme.pureBlack
-                                : ArcadeTheme.pureBlack,
+                            color: ArcadeTheme.pureBlack,
                             fontWeight: FontWeight.w900,
                             fontSize: 11,
                           ),
@@ -635,16 +683,21 @@ class _InboxScreenState extends State<InboxScreen> {
                               ? ArcadeTheme.acidYellow
                               : ArcadeTheme.cardWhite,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: ArcadeTheme.pureBlack, width: 2),
-                          boxShadow: ArcadeTheme.neoShadow(offset: const Offset(2, 2)),
+                          border: Border.all(
+                            color: _activeTab == 'unmatched'
+                                ? ArcadeTheme.pureBlack
+                                : ArcadeTheme.lightBorderSubtle,
+                            width: _activeTab == 'unmatched' ? 2 : 1,
+                          ),
+                          boxShadow: _activeTab == 'unmatched'
+                              ? ArcadeTheme.neoShadow(offset: const Offset(2, 2))
+                              : null,
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           'STANDALONE (${allUnmatched.length})',
                           style: TextStyle(
-                            color: _activeTab == 'unmatched'
-                                ? ArcadeTheme.pureBlack
-                                : ArcadeTheme.pureBlack,
+                            color: ArcadeTheme.pureBlack,
                             fontWeight: FontWeight.w900,
                             fontSize: 11,
                           ),
@@ -677,27 +730,29 @@ class _InboxScreenState extends State<InboxScreen> {
 
   Widget _buildMatchesList(List matches) {
     if (matches.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.mark_email_read_rounded, color: ArcadeTheme.arcadeGreen, size: 52),
-            SizedBox(height: 12),
-            Text(
-              'INBOX IS CLEAR',
-              style: const TextStyle(
-                color: ArcadeTheme.punchPink,
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-              ),
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(24),
+        children: const [
+          SizedBox(height: 90),
+          Icon(Icons.mark_email_read_rounded, color: ArcadeTheme.arcadeGreen, size: 52),
+          SizedBox(height: 12),
+          Text(
+            'INBOX IS CLEAR',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: ArcadeTheme.punchPink,
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
             ),
-            SizedBox(height: 4),
-            Text(
-              'All background UPI captures are matched!',
-              style: TextStyle(color: ArcadeTheme.slateMuted, fontSize: 13),
-            ),
-          ],
-        ),
+          ),
+          SizedBox(height: 4),
+          Text(
+            'All background UPI captures are matched!',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: ArcadeTheme.slateDark, fontSize: 13),
+          ),
+        ],
       );
     }
 
@@ -843,7 +898,13 @@ class _InboxScreenState extends State<InboxScreen> {
                     onTap: () {
                       final eventId = (event['_id'] ?? event['notificationId'] ?? '').toString();
                       final attemptId = (attempt['paymentAttemptId'] ?? attempt['_id'] ?? '').toString();
-                      if (eventId.isNotEmpty) _handleDismiss(eventId, 'notification');
+                      if (eventId.isNotEmpty) {
+                        _handleDismiss(
+                          eventId,
+                          'notification',
+                          idempotencyKey: event['idempotencyKey']?.toString(),
+                        );
+                      }
                       if (attemptId.isNotEmpty) _handleDismiss(attemptId, 'payment_attempt');
                     },
                   ),
@@ -858,23 +919,24 @@ class _InboxScreenState extends State<InboxScreen> {
 
   Widget _buildUnmatchedList(List unmatched) {
     if (unmatched.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.check_circle_outline_rounded,
-                color: ArcadeTheme.arcadeGreen, size: 52),
-            SizedBox(height: 12),
-            Text(
-              'NO UNRESOLVED ITEMS',
-              style: const TextStyle(
-                color: ArcadeTheme.punchPink,
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-              ),
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(24),
+        children: const [
+          SizedBox(height: 90),
+          Icon(Icons.check_circle_outline_rounded,
+              color: ArcadeTheme.arcadeGreen, size: 52),
+          SizedBox(height: 12),
+          Text(
+            'NO UNRESOLVED ITEMS',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: ArcadeTheme.punchPink,
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
             ),
-          ],
-        ),
+          ),
+        ],
       );
     }
 
@@ -919,7 +981,32 @@ class _InboxScreenState extends State<InboxScreen> {
                 ],
               ),
               const SizedBox(height: 6),
-              ArcadeBadge.transactionType(type),
+              Row(
+                children: [
+                  ArcadeBadge.transactionType(type),
+                  if (item['_local'] == true) ...[
+                    const SizedBox(width: 6),
+                    const ArcadeBadge(
+                      text: 'ON-DEVICE',
+                      backgroundColor: ArcadeTheme.neonCyan,
+                      textColor: ArcadeTheme.pureBlack,
+                    ),
+                  ],
+                ],
+              ),
+              if (item['_local'] == true) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${item['sourceApp'] ?? 'device capture'} • saved in local cache',
+                  style: const TextStyle(
+                    color: ArcadeTheme.slateDark,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -949,10 +1036,15 @@ class _InboxScreenState extends State<InboxScreen> {
                     isLoading: _actioningKey == 'dismiss_${item['_id']}',
                     loadingText: 'Ignoring...',
                     onTap: () {
-                      final itemId = (item['paymentAttemptId'] ?? item['_id'] ?? '').toString();
+                      final itemId = (item['_local'] == true
+                              ? (item['idempotencyKey'] ?? item['_id'])
+                              : (item['paymentAttemptId'] ?? item['_id'] ?? ''))
+                          .toString();
                       _handleDismiss(
                         itemId,
                         item['counterparty'] != null ? 'notification' : 'payment_attempt',
+                        isLocal: item['_local'] == true,
+                        idempotencyKey: item['idempotencyKey']?.toString(),
                       );
                     },
                   ),

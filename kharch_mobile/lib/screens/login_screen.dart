@@ -134,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const Text(
                         'SIGN IN TO CONTINUE',
                         style: TextStyle(
-                          color: ArcadeTheme.pureWhite,
+                          color: ArcadeTheme.pureBlack,
                           fontWeight: FontWeight.w900,
                           fontSize: 14,
                           letterSpacing: 0.8,
@@ -144,7 +144,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const Text(
                         'Slide the Google key to unlock',
                         style: TextStyle(
-                          color: ArcadeTheme.slateMuted,
+                          color: ArcadeTheme.slateDark,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
@@ -269,12 +269,12 @@ class _LoginScreenState extends State<LoginScreen> {
                             children: [
                               const Row(
                                 children: [
-                                  Icon(Icons.vpn_key_rounded, size: 16, color: ArcadeTheme.acidYellow),
+                                  Icon(Icons.vpn_key_rounded, size: 16, color: ArcadeTheme.punchPink),
                                   SizedBox(width: 6),
                                   Text(
                                     'GOOGLE CLOUD SHA-1 NEEDED',
                                     style: TextStyle(
-                                      color: ArcadeTheme.acidYellow,
+                                      color: ArcadeTheme.punchPink,
                                       fontWeight: FontWeight.w900,
                                       fontSize: 11,
                                     ),
@@ -284,13 +284,13 @@ class _LoginScreenState extends State<LoginScreen> {
                               const SizedBox(height: 6),
                               const Text(
                                 'Add this SHA-1 fingerprint to your Android OAuth Client in Google Cloud Console (Package: com.kharch.kharch_mobile):',
-                                style: TextStyle(color: ArcadeTheme.pureWhite, fontSize: 11),
+                                style: TextStyle(color: ArcadeTheme.pureBlack, fontSize: 11, fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: 8),
                               const SelectableText(
                                 'B7:AE:28:C0:AB:01:86:31:5B:F6:C9:41:BB:76:C4:93:0D:75:2C:14',
                                 style: TextStyle(
-                                  color: ArcadeTheme.neonCyan,
+                                  color: ArcadeTheme.deepViolet,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 10,
                                   fontFamily: 'monospace',
@@ -333,7 +333,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     Text(
                       'Private & Secure On-Device Auto-Sync',
                       style: TextStyle(
-                        color: ArcadeTheme.slateMuted,
+                        color: ArcadeTheme.slateDark,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),

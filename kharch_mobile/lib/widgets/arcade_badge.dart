@@ -34,6 +34,7 @@ class ArcadeBadge extends StatelessWidget {
           textColor: ArcadeTheme.pureBlack,
         );
       case 'low':
+      case 'low_value':
       case 'low value':
         return const ArcadeBadge(
           text: 'LOW',
@@ -52,13 +53,13 @@ class ArcadeBadge extends StatelessWidget {
   factory ArcadeBadge.transactionType(String type) {
     if (type.toUpperCase() == 'INCOME' || type.toUpperCase() == 'CREDIT') {
       return const ArcadeBadge(
-        text: '+ CRED',
+        text: '+ CREDIT',
         backgroundColor: ArcadeTheme.arcadeGreen,
         textColor: ArcadeTheme.pureBlack,
       );
     }
     return const ArcadeBadge(
-      text: '- DEBT',
+      text: '- DEBIT',
       backgroundColor: ArcadeTheme.punchPink,
       textColor: ArcadeTheme.pureWhite,
     );

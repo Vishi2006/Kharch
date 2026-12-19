@@ -48,7 +48,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ArcadeTheme.lightCanvas,
+      backgroundColor: ArcadeTheme.canvas(context),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -129,9 +129,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           children: [
             Text('Choose What to Track', style: ArcadeTheme.arcadeTitle),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Android requires OS-level notification access to read payment alerts. Kharch filters everything on your phone, ignores OTPs and personal messages, and only saves payment amounts.',
-              style: TextStyle(color: ArcadeTheme.lightTextSecondary, fontSize: 13),
+              style: TextStyle(color: ArcadeTheme.textSecondary(context), fontSize: 13),
             ),
             const SizedBox(height: 18),
             ArcadeCard(
@@ -180,9 +180,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               children: [
                 Text('Enable Auto-Track UPI', style: ArcadeTheme.arcadeTitle),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'On Android 13+, if the Kharch toggle is grayed out ("Restricted setting"), tap Step 1 below, then tap the top-right ⋮ menu → Allow restricted settings.',
-                  style: TextStyle(color: ArcadeTheme.lightTextSecondary, fontSize: 13),
+                  style: TextStyle(color: ArcadeTheme.textSecondary(context), fontSize: 13),
                 ),
                 const SizedBox(height: 18),
                 ArcadeCard(

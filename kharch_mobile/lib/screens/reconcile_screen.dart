@@ -98,19 +98,11 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
                 icon: const Icon(Icons.arrow_back_rounded, color: ArcadeTheme.pureBlack),
                 onPressed: () => Navigator.pop(context),
               ),
-        title: const Text(
-          'MONTHLY CHECK-IN',
-          style: TextStyle(
-            color: ArcadeTheme.pureBlack,
-            fontWeight: FontWeight.w900,
-            fontSize: 18,
-            letterSpacing: 0.8,
-          ),
-        ),
+        title: const Text('MONTHLY CHECK-IN', style: ArcadeTheme.screenTitle),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -181,7 +173,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
 
               // 2. Vault Status Card (Light Neo-Brutalist)
               ArcadeCard(
-                fillColor: isLocked ? ArcadeTheme.cardWhite : ArcadeTheme.cardWhite,
+                fillColor: ArcadeTheme.cardWhite,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [

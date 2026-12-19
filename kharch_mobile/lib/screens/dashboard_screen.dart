@@ -33,6 +33,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _onBottomNavTap(int index) {
     HapticFeedback.selectionClick();
     setState(() => _currentNavIndex = index);
+    if (index == 4) {
+      widget.appState.syncNativeEventsToLocalCache();
+      widget.appState.refreshInbox();
+    } else if (index == 0) {
+      widget.appState.refreshDashboard();
+    }
   }
 
   @override
@@ -560,7 +566,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     } else if (tx['type'] == 'investment') {
                       dotColor = ArcadeTheme.neonCyan;
                     } else if (tx['type'] == 'savings') {
-                      dotColor = const Color(0xFFC084FC);
+                      dotColor = ArcadeTheme.arcadeLavender;
                     } else if (tx['importance'] == 'essential') {
                       dotColor = ArcadeTheme.arcadeGreen;
                     } else if (tx['importance'] == 'moderate') {
@@ -691,7 +697,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             _buildNavItem(3, 'Analytics', Icons.bar_chart_rounded, ArcadeTheme.punchPink),
-            _buildInboxNavItem(4, 'Sort', Icons.inbox_rounded, ArcadeTheme.punchPink, widget.appState.inboxData?['unreadCount'] ?? 0),
+            _buildInboxNavItem(
+              4,
+              'Sort',
+              Icons.inbox_rounded,
+              ArcadeTheme.punchPink,
+              () {
+                final serverUnread =
+                    (widget.appState.inboxData?['unreadCount'] as num?)?.toInt() ?? 0;
+                final localCount = widget.appState.localNotifications.length;
+                return localCount > serverUnread ? localCount : serverUnread;
+              }(),
+            ),
           ],
         ),
       ),

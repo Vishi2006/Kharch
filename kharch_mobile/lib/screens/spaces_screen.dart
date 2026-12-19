@@ -75,19 +75,11 @@ class _SpacesScreenState extends State<SpacesScreen> {
                     icon: const Icon(Icons.arrow_back_rounded, color: ArcadeTheme.pureBlack),
                     onPressed: () => Navigator.pop(context),
                   ),
-            title: const Text(
-              'BUDGET SPACES',
-              style: TextStyle(
-                color: ArcadeTheme.pureBlack,
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-                letterSpacing: 0.8,
-              ),
-            ),
+            title: const Text('BUDGET SPACES', style: ArcadeTheme.screenTitle),
           ),
           body: SafeArea(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -181,7 +173,7 @@ class _SpacesScreenState extends State<SpacesScreen> {
                       final isDefault = sp['isDefault'] == true;
 
                       return ArcadeCard(
-                        fillColor: isCurrent ? const Color(0xFFFEF9C3) : ArcadeTheme.cardWhite,
+                        fillColor: isCurrent ? ArcadeTheme.limeHighlight : ArcadeTheme.cardWhite,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Row(
                           children: [

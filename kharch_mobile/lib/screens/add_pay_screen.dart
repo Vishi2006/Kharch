@@ -1,11 +1,10 @@
 import 'package:flutter/services.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../data/local_db.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/app_state.dart';
 import '../services/native_bridge.dart';
-import '../services/sync_engine.dart';
 import '../theme/arcade_theme.dart';
 import '../widgets/arcade_button.dart';
 
@@ -27,7 +26,7 @@ class AddPayScreen extends StatefulWidget {
   State<AddPayScreen> createState() => _AddPayScreenState();
 }
 
-class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver {
+class _AddPayScreenState extends State<AddPayScreen> {
   late int _activeTab; // 0: Add, 1: QR Pay
 
   // --- Manual Add State ---
@@ -103,17 +102,11 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
   final TextEditingController _qrAmountCtrl = TextEditingController();
   bool _isProcessing = false;
   bool _hasScanned = false;
-  String? _rawQrPayload;
-  bool _isVerifiedMerchant = false;
-  bool _awaitingUpiReturn = false;
-  double _pendingReturnAmount = 0.0;
-  String _pendingReturnPayee = '';
-  String _pendingReturnTitle = '';
+  bool _isStaticMerchant = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _activeTab = widget.initialTab;
   }
 
@@ -133,84 +126,12 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _customTitleCtrl.dispose();
     _noteCtrl.dispose();
     _payeeVpaCtrl.dispose();
     _payeeNameCtrl.dispose();
     _qrAmountCtrl.dispose();
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _awaitingUpiReturn && mounted) {
-      _awaitingUpiReturn = false;
-      _showUpiReturnSheet();
-    }
-  }
-
-  void _showUpiReturnSheet() {
-    final amt = _pendingReturnAmount;
-    final payee = _pendingReturnPayee;
-    final title = _pendingReturnTitle;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: ArcadeTheme.lightSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Paid ₹${amt.toStringAsFixed(0)} to $payee?',
-              style: ArcadeTheme.arcadeTitle,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Tap Yes to log it immediately, or Cancel if the payment was aborted.',
-              style: TextStyle(color: ArcadeTheme.textSecondary(context)),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: ArcadeButton(
-                    text: 'Not Paid',
-                    backgroundColor: ArcadeTheme.lightSurfaceElevated,
-                    textColor: ArcadeTheme.pureBlack,
-                    onTap: () => Navigator.pop(ctx),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ArcadeButton(
-                    text: 'Yes, Log It',
-                    backgroundColor: ArcadeTheme.acidYellow,
-                    textColor: ArcadeTheme.pureBlack,
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      await widget.appState.addTransaction(
-                        amount: amt,
-                        title: title,
-                        type: 'expense',
-                        importance: _importance,
-                        note: _noteCtrl.text.trim(),
-                      );
-                      if (mounted) Navigator.pop(context);
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   void _onKeypadTap(String val) {
@@ -306,36 +227,115 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
   Future<void> _startNativeQrScan() async {
     HapticFeedback.mediumImpact();
     final code = await NativeBridge.scanQrCode();
-    if (code != null && code.startsWith('upi://')) {
+    final trimmed = code?.trim();
+    if (trimmed != null && trimmed.toLowerCase().startsWith('upi://')) {
       setState(() {
         _hasScanned = true;
-        _parseUpiUri(code);
+        _parseUpiUri(trimmed);
       });
-    } else if (code != null && mounted) {
+    } else if (trimmed != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Not a valid UPI QR code')),
       );
     }
   }
 
+  Future<void> _showDirectScanAppPicker() async {
+    HapticFeedback.selectionClick();
+    final apps = await NativeBridge.getInstalledUpiApps();
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: ArcadeTheme.lightSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('SCAN IN UPI APP', style: ArcadeTheme.screenTitle),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded, color: ArcadeTheme.pureBlack),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pick an installed UPI app and scan the QR directly inside it. Kharch auto-detects every payment from notifications and bank SMS — no manual entry needed.',
+                  style: TextStyle(
+                    color: ArcadeTheme.slateDark,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (apps.isEmpty)
+                  const Text(
+                    'No UPI payment apps detected on this device.',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  )
+                else
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: apps.length,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.82,
+                    ),
+                    itemBuilder: (_, index) {
+                      final app = apps[index];
+                      return _buildUpiAppTile(
+                        app: app,
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          final pkg = app['packageName'] ?? '';
+                          final ok = await NativeBridge.launchApp(pkg);
+                          if (!ok && mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not open ${app['name'] ?? 'UPI app'}')),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _parseUpiUri(String uriStr) {
-    try {
-      final uri = Uri.parse(uriStr);
-      _rawQrPayload = uriStr;
-      final mc = uri.queryParameters['mc'];
-      final sign = uri.queryParameters['sign'];
-      _isVerifiedMerchant =
-          mc != null && mc != '0000' && sign != null && sign.isNotEmpty;
-      _payeeVpaCtrl.text = uri.queryParameters['pa'] ?? '';
-      _payeeNameCtrl.text = uri.queryParameters['pn'] ?? 'UPI Merchant';
-      _qrAmountCtrl.text = uri.queryParameters['am'] ?? '';
-    } catch (_) {
-      _rawQrPayload = null;
-      _isVerifiedMerchant = false;
+    final uri = Uri.tryParse(uriStr);
+    if (uri == null) {
+      _isStaticMerchant = false;
       _payeeVpaCtrl.text = '';
       _payeeNameCtrl.text = 'UPI Merchant';
       _qrAmountCtrl.text = '';
+      return;
     }
+    final mc = uri.queryParameters['mc'];
+    _isStaticMerchant = mc != null && mc.isNotEmpty && mc != '0000';
+    _payeeVpaCtrl.text = uri.queryParameters['pa'] ?? '';
+    _payeeNameCtrl.text = uri.queryParameters['pn'] ?? 'UPI Merchant';
+    _qrAmountCtrl.text = uri.queryParameters['am'] ?? '';
   }
 
   void _launchUpiIntent() async {
@@ -375,71 +375,300 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
     HapticFeedback.selectionClick();
     setState(() => _isProcessing = true);
 
-    final paymentAttemptId = 'att_${DateTime.now().millisecondsSinceEpoch}';
-
-    // Local-first outbox recording (works offline)
-    unawaited(
-      LocalDb.instance.enqueueOutboxEvent(
-        eventId: paymentAttemptId,
-        eventType: 'PAYMENT_ATTEMPT',
-        payload: {
-          'paymentAttemptId': paymentAttemptId,
-          'amount': amtVal,
-          'payeeVpa': payeeVpa,
-          'payeeName': payeeName,
-          'category': _selectedCategory,
-          'title': title,
-          'importance': _importance,
-          'note': _noteCtrl.text.trim(),
-          'status': 'PENDING',
-        },
-      ).then((_) => SyncEngine.instance.flushOutbox()),
-    );
-
-    _awaitingUpiReturn = true;
-    _pendingReturnAmount = amtVal;
-    _pendingReturnPayee = payeeName;
-    _pendingReturnTitle = title;
-
-    // Preserve raw cryptographic signature for verified merchant QRs
-    final Uri intentUri;
-    if (_isVerifiedMerchant && _rawQrPayload != null) {
-      intentUri = Uri.parse(_rawQrPayload!);
-    } else {
-      await Clipboard.setData(ClipboardData(text: payeeVpa));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Copied UPI ID — paste in your UPI app if needed'),
-          ),
-        );
-      }
-      intentUri = Uri.parse(
-        'upi://pay?pa=$payeeVpa&pn=${Uri.encodeComponent(payeeName)}&am=$amtVal&cu=INR',
-      );
-    }
-
-    try {
-      final launched = await launchUrl(
-        intentUri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        await launchUrl(intentUri);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open UPI app: $e', style: const TextStyle(fontWeight: FontWeight.w900)),
-            backgroundColor: ArcadeTheme.punchPink,
-          ),
-        );
-      }
-    }
+    // UPI apps block third-party payment links. Copy the decoded UPI ID and let
+    // the user pay inside the chosen UPI app; Kharch auto-logs the payment from
+    // the notification or bank SMS afterwards.
+    await Clipboard.setData(ClipboardData(text: payeeVpa));
+    final installedApps = await NativeBridge.getInstalledUpiApps();
 
     if (mounted) {
       setState(() => _isProcessing = false);
+      _showUpiPaymentSheet(
+        payeeVpa: payeeVpa,
+        payeeName: payeeName,
+        amtVal: amtVal,
+        title: title,
+        importance: _importance,
+        note: _noteCtrl.text.trim(),
+        apps: installedApps,
+      );
+    }
+  }
+
+  void _showUpiPaymentSheet({
+    required String payeeVpa,
+    required String payeeName,
+    required double amtVal,
+    required String title,
+    required String importance,
+    required String note,
+    required List<Map<String, String>> apps,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ArcadeTheme.lightSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(modalContext).viewInsets.bottom + 18,
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Pay ₹${amtVal.toStringAsFixed(2)}',
+                          style: ArcadeTheme.arcadeTitle,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(modalContext),
+                        icon: const Icon(Icons.close_rounded, color: ArcadeTheme.pureBlack),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: ArcadeTheme.neoBox(fillColor: ArcadeTheme.cardWhite, radius: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          payeeName.trim().isEmpty ? 'UPI Payee' : payeeName,
+                          style: const TextStyle(
+                            color: ArcadeTheme.pureBlack,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        SelectableText(
+                          payeeVpa,
+                          style: const TextStyle(
+                            color: ArcadeTheme.punchPink,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'UPI apps block payment links from other apps. UPI ID is copied — pick an installed app below and pay by scanning this QR inside it or pasting the UPI ID. Kharch auto-detects and saves the transaction after payment.',
+                    style: TextStyle(
+                      color: ArcadeTheme.slateDark,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (apps.isEmpty)
+                    const Text(
+                      'No UPI payment apps detected on this device.',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    )
+                  else ...[
+                    Text(
+                      '${apps.length} UPI app${apps.length == 1 ? '' : 's'} found on this device',
+                      style: const TextStyle(
+                        color: ArcadeTheme.pureBlack,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 11,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: apps.length,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 0.82,
+                      ),
+                      itemBuilder: (_, index) {
+                        final app = apps[index];
+                        return _buildUpiAppTile(
+                          app: app,
+                          onTap: () async {
+                            Navigator.pop(modalContext);
+                            await _launchWithUpiApp(
+                              app: app,
+                              payeeVpa: payeeVpa,
+                              payeeName: payeeName,
+                              amtVal: amtVal,
+                              title: title,
+                              importance: importance,
+                              note: note,
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildUpiAppTile({
+    required Map<String, String> app,
+    required VoidCallback onTap,
+  }) {
+    final name = app['name'] ?? 'UPI App';
+    final iconBase64 = app['icon'] ?? '';
+    Widget iconWidget;
+    if (iconBase64.isNotEmpty) {
+      try {
+        iconWidget = Image.memory(
+          base64Decode(iconBase64),
+          width: 38,
+          height: 38,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.account_balance_wallet_rounded,
+            color: ArcadeTheme.pureBlack,
+            size: 32,
+          ),
+        );
+      } catch (_) {
+        iconWidget = const Icon(
+          Icons.account_balance_wallet_rounded,
+          color: ArcadeTheme.pureBlack,
+          size: 32,
+        );
+      }
+    } else {
+      iconWidget = const Icon(
+        Icons.account_balance_wallet_rounded,
+        color: ArcadeTheme.pureBlack,
+        size: 32,
+      );
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: ArcadeTheme.cardWhite,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: ArcadeTheme.pureBlack, width: 1.5),
+          boxShadow: ArcadeTheme.neoShadow(offset: const Offset(2, 2)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: ArcadeTheme.creamWhite,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: ArcadeTheme.lightBorderSubtle, width: 1),
+              ),
+              child: Center(child: iconWidget),
+            ),
+            const SizedBox(height: 6),
+            Flexible(
+              child: Text(
+                name,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: ArcadeTheme.pureBlack,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 10.5,
+                  height: 1.1,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              'OPEN',
+              style: TextStyle(
+                color: ArcadeTheme.punchPink,
+                fontWeight: FontWeight.w900,
+                fontSize: 8.5,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _launchWithUpiApp({
+    required Map<String, String> app,
+    required String payeeVpa,
+    required String payeeName,
+    required double amtVal,
+    required String title,
+    required String importance,
+    required String note,
+  }) async {
+    final pkg = app['packageName'] ?? '';
+    final name = app['name'] ?? 'UPI App';
+    if (pkg.isEmpty) return;
+
+    await Clipboard.setData(ClipboardData(text: payeeVpa));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'kharch_pending_qr_payment',
+        jsonEncode({
+          'amount': amtVal,
+          'title': title,
+          'importance': importance,
+          'note': note,
+          'payeeVpa': payeeVpa,
+          'payeeName': payeeName,
+          'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
+    final ok = await NativeBridge.launchApp(pkg);
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open $name')),
+        );
+      }
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Opening $name — UPI ID copied. Kharch will auto-log your payment.',
+          ),
+        ),
+      );
     }
   }
 
@@ -533,7 +762,7 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
               const SizedBox(width: 6),
               _buildTypeChip('investment', 'INVEST', ArcadeTheme.neonCyan),
               const SizedBox(width: 6),
-              _buildTypeChip('savings', 'SAVINGS', const Color(0xFFC084FC)),
+              _buildTypeChip('savings', 'SAVINGS', ArcadeTheme.arcadeLavender),
             ],
           ),
           const SizedBox(height: 14),
@@ -914,11 +1143,21 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
                 ),
                 const SizedBox(height: 16),
                 ArcadeButton(
-                  text: 'SCAN UPI QR CODE',
-                  icon: Icons.camera_alt_rounded,
+                  text: 'OPEN UPI APP & SCAN',
+                  icon: Icons.open_in_new_rounded,
                   backgroundColor: ArcadeTheme.acidYellow,
                   textColor: ArcadeTheme.pureBlack,
+                  onTap: _showDirectScanAppPicker,
+                  width: double.infinity,
+                ),
+                const SizedBox(height: 10),
+                ArcadeButton(
+                  text: 'SCAN QR DETAILS WITH KHARCH',
+                  icon: Icons.camera_alt_rounded,
+                  backgroundColor: ArcadeTheme.cardWhite,
+                  textColor: ArcadeTheme.pureBlack,
                   onTap: _startNativeQrScan,
+                  width: double.infinity,
                 ),
               ],
             ),
@@ -942,7 +1181,7 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
                   if (!_hasScanned) ...[
                     const Center(
                       child: Text(
-                        'Supports PhonePe, GPay, Paytm, or BharatQR',
+                        'Auto-logs payments from notifications & bank SMS',
                         style: TextStyle(color: ArcadeTheme.slateDark, fontSize: 12, fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -985,7 +1224,11 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
                                   border: Border.all(color: ArcadeTheme.pureBlack, width: 1.5),
                                 ),
                                 child: Text(
-                                  _payeeVpaCtrl.text.trim().isNotEmpty ? 'MERCHANT / VPA DETECTED' : 'ENTER UPI DETAILS',
+                                  _payeeVpaCtrl.text.trim().isEmpty
+                                      ? 'ENTER UPI DETAILS'
+                                      : (_isStaticMerchant
+                                          ? 'MERCHANT QR'
+                                          : 'PERSONAL / FRIEND UPI'),
                                   style: const TextStyle(color: ArcadeTheme.pureWhite, fontWeight: FontWeight.w900, fontSize: 10),
                                 ),
                               ),
@@ -1191,12 +1434,12 @@ class _AddPayScreenState extends State<AddPayScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
                     ArcadeButton(
-                      text: 'PAY VIA UPI APP',
-                      icon: Icons.flash_on_rounded,
+                      text: 'OPEN UPI APP TO PAY',
+                      icon: Icons.open_in_new_rounded,
                       backgroundColor: ArcadeTheme.acidYellow,
                       textColor: ArcadeTheme.pureBlack,
                       isLoading: _isProcessing,
-                      loadingText: 'Opening UPI App...',
+                      loadingText: 'Finding UPI apps...',
                       onTap: _launchUpiIntent,
                       width: double.infinity,
                     ),
